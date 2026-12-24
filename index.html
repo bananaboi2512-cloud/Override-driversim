@@ -45,6 +45,17 @@ p{margin:6px 0;line-height:1.35}
 <span id="best"></span>
 <span id="pad">No controller yet (press any button on it)</span>
 </div>
+<details id="settings"><summary>Settings</summary>
+<p><label>Opponent bots <select id="s_bot"><option value="60">Easy</option><option value="100">Medium</option><option value="135">Hard</option></select></label></p>
+<p><label>Sound volume <input type="range" id="s_vol" min="0" max="100"></label></p>
+<p><label>Turning speed <input type="range" id="s_turn" min="40" max="150"></label></p>
+<p><label>Touch button size <input type="range" id="s_size" min="70" max="140"></label></p>
+<p><label><input type="checkbox" style="width:auto" id="s_swap"> Swap joystick and buttons</label></p>
+<p><label><input type="checkbox" style="width:auto" id="s_low"> Low graphics (runs smoother)</label></p>
+<p><label>Controller stick dead zone <input type="range" id="s_dead" min="5" max="40"></label></p>
+<p><b>Keyboard controls</b> (tap one, then press a new key)</p>
+<div id="s_keys"></div>
+<p><button id="s_reset">Reset settings</button></p></details>
 <details id="loadmenu"><summary>Match load setup (changing it resets the match)</summary><div class="bar">
 <label>Alliance pins <input id="np" type="number" min="0" max="20" value="12"></label>
 <label>Yellow pins <input id="ny" type="number" min="0" max="4" value="1"></label>
@@ -284,7 +295,7 @@ function think(b,dt){
 }
 let ac;
 function beep(f,n=1){try{ac=ac||new(window.AudioContext||window.webkitAudioContext)();ac.resume();
-  for(let i=0;i<n;i++){const o=ac.createOscillator(),g=ac.createGain(),t=ac.currentTime+i*.22;o.frequency.value=f;g.gain.value=.08;o.connect(g).connect(ac.destination);o.start(t);o.stop(t+.14)}}catch(e){}}
+  for(let i=0;i<n;i++){const o=ac.createOscillator(),g=ac.createGain(),t=ac.currentTime+i*.22;o.frequency.value=f;g.gain.value=.16*S.vol/100;o.connect(g).connect(ac.destination);o.start(t);o.stop(t+.14)}}catch(e){}}
 // best solo score for each robot, kept on this device
 const bestKey=()=>'override-best-'+$('bot').value;
 function readBest(){try{return +localStorage.getItem(bestKey())||0}catch(e){return 0}}
@@ -307,18 +318,18 @@ function act(n){if(net==='guest'){taps=[...taps];taps[NAMES.indexOf(n)]++;room.p
   if(running&&!auto&&!actions[n][0](bots[0]))$('msg').textContent=actions[n][1]}
 addEventListener('keydown',e=>{
   if(/SELECT|INPUT|SUMMARY/.test(e.target.tagName))return;
-  const k=e.code;keys[k]=true;
+  const k=bound(e.code);if(!k)return;keys[k]=true;
   if(k==='Space'||k.startsWith('Arrow'))e.preventDefault();
   if(e.repeat)return;
   if(k==='Space')act('grab');if(k==='KeyE')act('place');if(k==='KeyQ')act('flip');if(k==='KeyF')act('turn');if(k==='KeyP')start();if(k==='KeyI')toggleIntake();if(k==='KeyR')$('again').click();
 });
-addEventListener('keyup',e=>keys[e.code]=false);
+addEventListener('keyup',e=>keys[bound(e.code)]=false);
 addEventListener('blur',()=>keys={});
 function input(dt){
   const k=c=>keys[c]?1:0,tank=$('drive').value==='tank';
   let pad=null;try{pad=[...navigator.getGamepads()].find(p=>p)}catch(e){}
   $('pad').textContent=pad?'Controller connected':'No controller yet (press any button on it)';
-  const ax=i=>pad&&Math.abs(pad.axes[i]||0)>.12?pad.axes[i]:0;
+  const ax=i=>pad&&Math.abs(pad.axes[i]||0)>S.dead/100?pad.axes[i]:0;
   if(pad){
     const now={};[0,1,2,3,5,9].forEach(i=>now[i]=!!pad.buttons[i]?.pressed);
     if(now[0]&&!prev[0])act('grab');if(now[1]&&!prev[1])act('place');if(now[2]&&!prev[2])act('flip');if(now[3]&&!prev[3])act('turn');if(now[9]&&!prev[9])start();if(now[5]&&!prev[5])toggleIntake();
@@ -329,7 +340,7 @@ function input(dt){
   if(tank&&!joy.x&&!joy.y){l=k('KeyW')-k('KeyS')-ax(1);r=k('ArrowUp')-k('ArrowDown')-ax(3)}
   else{
     const f=k('KeyW')+k('ArrowUp')-k('KeyS')-k('ArrowDown')-ax(1)-joy.y,t=k('KeyD')+k('ArrowRight')-k('KeyA')-k('ArrowLeft')+ax(2)+joy.x;
-    l=f+t*.8;r=f-t*.8;
+    l=f+t*.8*S.turn/100;r=f-t*.8*S.turn/100;
   }
   const c=v=>Math.max(-1,Math.min(1,v));
   if(net==='guest')room.presence({d:[+c(l).toFixed(2),+c(r).toFixed(2)],ty:$('bot').value,off:!intakeOn});else move(bots[0],c(l),c(r),dt);
@@ -455,7 +466,7 @@ function robot(b){
   scene.add(o);return o;
 }
 function sync(){
-  if(owner!==bots){robots.forEach(r=>scene.remove(r));robots=bots.map(robot);owner=bots;sig=''}
+  if(owner!==bots){robots.forEach(r=>scene.remove(r));robots=bots.map(robot);owner=bots;if(window.paintSkin)paintSkin();sig=''}
   const now=JSON.stringify([items.map(i=>[i.c,i.on,i.down,i.clear,i.dx]),goals.map(q=>q.stack),togs,bots.map(b=>[b.pin,b.cup,b.cupDown]),loaders,pool]);
   if(now===sig)return;sig=now;scene.remove(dyn);dyn=new THREE.Group();scene.add(dyn);
   items.forEach(i=>{const o=new THREE.Group();gm.set(i,o);dyn.add(o);
@@ -471,6 +482,7 @@ function sync(){
   loaders.forEach(l=>{if(l.cup)cupMesh(dyn,l.down,l.x-3,0,l.y-3);if(l.pin)pinMesh(dyn,l.pin,l.x-3,l.cup?.16:0,l.y-3)});
   ['r','b'].forEach(t=>{const k=t==='r'?-1:1,at=n=>(n-6)*.17;
     pool[t].pins.forEach((c,n)=>pinMesh(dyn,c,k*3.55,-.12,at(n)));
+    [-1.9,1.9].forEach(z=>pinMesh(dyn,[t,'y'],k*3.75,-.12,z)); // spare pins at each end, for looks
     for(let n=0;n<pool[t].cup;n++)cupMesh(dyn,true,k*3.75,-.12,at(n))});
   TOG.forEach((p,i)=>{const side=i%2===0,x=p[0]-3,z=p[1]-3;
     const t=cy(dyn,.07,.07,1.08,COL[togs[i]],x,.56,z,3);t.rotation[side?'x':'z']=Math.PI/2;
@@ -558,7 +570,7 @@ $('slots').onclick=e=>{
 menu();
 // touch controls
 const st=$('stick'),kn=$('knob');
-function steer(e){const q=st.getBoundingClientRect();let x=(e.clientX-q.left-60)/45,y=(e.clientY-q.top-60)/45;const n=Math.max(1,Math.hypot(x,y));joy={x:x/n,y:y/n};kn.style.transform=`translate(${joy.x*35}px,${joy.y*35}px)`}
+function steer(e){const q=st.getBoundingClientRect();let x=(e.clientX-q.left-q.width/2)/(q.width*.375),y=(e.clientY-q.top-q.height/2)/(q.height*.375);const n=Math.max(1,Math.hypot(x,y));joy={x:x/n,y:y/n};kn.style.transform=`translate(${joy.x*35}px,${joy.y*35}px)`}
 st.onpointerdown=e=>{st.setPointerCapture(e.pointerId);steer(e)};
 st.onpointermove=e=>{if(st.hasPointerCapture(e.pointerId))steer(e)};
 st.onpointerup=st.onpointercancel=st.onlostpointercapture=()=>{joy={x:0,y:0};kn.style.transform=''};
@@ -572,12 +584,13 @@ function loop(now){
   if(bots[mine]&&net!=='guest')bots[mine].off=!intakeOn;
   input(dt);
   if(running&&net!=='guest'){
-    bots.filter(b=>auto||!b.me).forEach(b=>think(b,dt));netDrive(dt);collide();pieces();
+    bots.filter(b=>auto||!b.me).forEach(b=>think(b,b.t==='b'?dt*(S.bot||100)/100:dt));netDrive(dt);collide();pieces();
     bots.forEach(b=>{lifting(b,dt);intake(b,dt);if(!auto)autoLoad(b,dt)});
     loaders.forEach((l,i)=>{if(!bots.some(b=>b.t===l.t&&dist(b,l.x,l.y)<.85))fill(i)});
     if(auto){auto=Math.max(0,auto-dt);if(!auto){const a=scores();bonus=a.r>a.b?{r:12,b:0}:a.b>a.r?{r:0,b:12}:{r:6,b:6};$('msg').textContent='Driver control. Take over!';beep(880,2)}}
     else if(time>30&&time-dt<=30){time-=dt;beep(520,2);$('msg').textContent='30 seconds left.'}
     else time-=dt;
+    if(free)time=60;
     if(time<=0){
       time=0;running=started=false;const s=scores();$('go').textContent='Play again';
       $('msg').textContent=$('mode').value==='solo'?'Time. You scored '+s.r+'.':'Time. '+(s.r>s.b?'Red wins, ':s.b>s.r?'Blue wins, ':'Tie, ')+s.r+' to '+s.b+'.';
@@ -588,6 +601,7 @@ function loop(now){
   const s=scores(),t=Math.ceil(auto||time);
   $('loads').textContent='Your match loads left: '+pool[bots[mine].t].pins.length+' pins, '+pool[bots[mine].t].cup+' cups'+(INTAKE[bots[mine].type]?'. Intake: '+(!intakeOn?'off':!bots[mine].pin?'back into a pin':!bots[mine].cup?'back into a cup':'full, go score'):'');
   $('r').textContent=s.r;$('b').textContent=s.b;$('t').textContent=(t/60|0)+':'+String(t%60).padStart(2,'0');
+  if(free){$('r').textContent=$('b').textContent='–';$('t').textContent='TEST'}
   draw();requestAnimationFrame(loop);
 }
 $('go').onclick=start;
@@ -692,14 +706,225 @@ function goOnline(){
     const ws=new WebSocket(location.origin.replace(/^http/,'ws')+'/ws?room='+encodeURIComponent(code)),peers=new Map();let me;
     const put=(o,p)=>{Object.assign(o.presence,p)};
     ws.onmessage=e=>{const m=JSON.parse(e.data);
-      if(m.me){me={peer:m.me,sameTab:true,presence:{}};peers.set(m.me,me);m.peers.forEach(p=>peers.set(p.peer,p));
+      if(m.me){me={peer:m.me,name:m.name,sameTab:true,presence:{}};peers.set(m.me,me);m.peers.forEach(p=>peers.set(p.peer,p));
         room={peers:()=>[...peers.values()],presence:p=>{put(me,p);if(ws.readyState!==1)return Promise.reject();ws.send(JSON.stringify(p));return Promise.resolve()}};
         setTimeout(()=>$('online').click(),600)}
       else if(m.left)peers.delete(m.left);
-      else{if(!peers.has(m.peer))peers.set(m.peer,{peer:m.peer,presence:{}});put(peers.get(m.peer),m.patch)}};
+      else{if(!peers.has(m.peer))peers.set(m.peer,{peer:m.peer,name:m.name,presence:{}});put(peers.get(m.peer),m.patch)}};
     ws.onclose=()=>{room=null;net='';mine=0;seats={};seen={};$('mode').onchange();owner=null;netUI('Disconnected. Press Play online to reconnect.')};
   }).catch(()=>netUI('Couldn’t reach the server.'));
 }
 
+// settings, saved on this device
+var DEF={bot:100,vol:50,turn:100,size:100,dead:12,swap:false,low:false,keys:{},drive:'',cam:''};
+var S={...DEF,keys:{}};
+try{Object.assign(S,JSON.parse(localStorage.getItem('override-settings'))||{})}catch(e){}
+var BINDS={KeyW:'Forward (left side in tank)',KeyS:'Back (left side in tank)',KeyA:'Turn left',KeyD:'Turn right',ArrowUp:'Forward (right side in tank)',ArrowDown:'Back (right side in tank)',ArrowLeft:'Turn left (second key)',ArrowRight:'Turn right (second key)',Space:'Grab',KeyE:'Place',KeyQ:'Toggle',KeyF:'Flip pin',KeyI:'Intake',KeyP:'Start match',KeyR:'Reset'};
+var waiting=null;
+function keyFor(a){return S.keys[a]||a}
+function bound(code){return Object.keys(BINDS).find(a=>keyFor(a)===code)}
+const save=()=>{try{localStorage.setItem('override-settings',JSON.stringify(S))}catch(e){}};
+function apply(){
+  $('touch').style.zoom=S.size/100;$('stick').style.cssText=S.swap?'left:auto;right:10px':'';$('acts').style.cssText=S.swap?'right:auto;left:10px':'';
+  R.setPixelRatio(S.low?1:Math.min(devicePixelRatio,2));sun.castShadow=!S.low;R.setSize(1,1,false);
+}
+function show(){
+  ['bot','vol','turn','size','dead'].forEach(n=>$('s_'+n).value=S[n]);['swap','low'].forEach(n=>$('s_'+n).checked=S[n]);
+  $('s_keys').innerHTML=Object.keys(BINDS).map(a=>'<p>'+BINDS[a]+': <button data-key="'+a+'">'+(waiting===a?'Press a key…':keyFor(a).replace(/^Key|^Digit/,''))+'</button></p>').join('');
+}
+['bot','vol','turn','size','dead','swap','low'].forEach(n=>$('s_'+n).onchange=e=>{const el=e.target;S[n]=el.type==='checkbox'?el.checked:+el.value;save();apply();el.blur()});
+$('s_keys').onclick=e=>{const a=e.target.dataset.key;if(a){waiting=a;e.target.blur();show()}};
+addEventListener('keydown',e=>{
+  if(!waiting)return;e.preventDefault();e.stopImmediatePropagation();
+  if(e.code!=='Escape'&&e.code!=='Tab'){const other=bound(e.code);if(other)S.keys[other]=keyFor(waiting);S.keys[waiting]=e.code;save()}
+  waiting=null;keys={};show();
+},true);
+['drive','cam'].forEach(id=>{const el=$(id);if(S[id])el.value=S[id];el.addEventListener('change',()=>{S[id]=el.value;save()})});
+$('s_reset').onclick=()=>{S={...DEF,keys:{}};save();$('drive').selectedIndex=$('cam').selectedIndex=0;apply();show()};
+// theme, drive style and camera live inside Settings
+const row=document.createElement('p');row.className='bar';row.append($('theme'),$('drive'),$('cam'));
+$('settings').querySelector('summary').after(row);
+apply();show();
+
 reset();requestAnimationFrame(loop);
+// start menu
+var free=false; // test drive: no timer, no score
+$('mode').addEventListener('change',()=>free=false);
+$('online').addEventListener('click',()=>free=false);
+const css=document.createElement('style');
+css.textContent='#home{position:fixed;inset:0;z-index:20;background:var(--bg);color:var(--ink);overflow:auto;padding:calc(env(safe-area-inset-top,0px) + 24px) 20px 24px}#home[hidden]{display:none}#home>div:first-child{max-width:420px;margin:auto;display:grid;gap:12px;text-align:center}#home button{padding:16px;font-weight:700}#toMenu{margin:0 0 8px}';
+document.head.append(css);
+const home=document.createElement('nav');home.id='home';
+home.innerHTML='<div><h1>Override Driver Sim</h1><button data-go="match">Single player</button><button data-go="online">Multiplayer</button><button data-go="solo">Skills (60 seconds)</button><button data-go="best">Best scores</button><button data-go="settings">Settings</button><button data-go="tutorial">Tutorial</button><button data-go="help">How to play</button><button data-go="skins">Skin boxes</button><button data-go="daily">Daily challenges</button><button data-go="stats">My stats</button><input id="code" placeholder="Room code" maxlength="24" style="width:100%"><button data-go="room">Join private room</button><p id="bests"></p></div>';
+document.body.append(home);
+// instructions live on the menu, not under the field
+const help=document.createElement('div');help.hidden=true;help.style.cssText='text-align:left;margin-top:12px';
+const first=[...document.querySelectorAll('main p')].find(p=>p.textContent.trim().startsWith('Match loads:'));
+if(first){let el=first;const all=[];while(el&&!/^(SCRIPT|STYLE)$/.test(el.tagName)){all.push(el);el=el.nextElementSibling}help.append(...all)}
+home.append(help);
+const toMenu=document.createElement('button');toMenu.id='toMenu';toMenu.textContent='☰ Menu';document.querySelector('main').prepend(toMenu);
+toMenu.onclick=()=>{toMenu.blur();free=false;tut.hidden=true;end.hidden=true;running=false;keys={};if(net)$('online').click();$('mode').onchange();$('bests').textContent='';help.hidden=true;home.hidden=false};
+home.onclick=e=>{
+  const go=e.target.dataset.go;if(!go)return;e.target.blur();
+  if(go==='daily'||go==='stats'){$('bests').innerHTML=go==='daily'?dailyText():statsText();$('bests').scrollIntoView();return}
+  if(go==='skins'){shop.hidden=!shop.hidden;if(!shop.hidden){showShop('');shop.scrollIntoView()}return}
+  if(go==='help'){help.hidden=!help.hidden;if(!help.hidden)help.scrollIntoView();return}
+  if(go==='best'){
+    $('bests').innerHTML=[...$('bot').options].map(o=>{let v=0;try{v=+localStorage.getItem('override-best-'+o.value)||0}catch(x){}return o.text.split(':')[0]+': '+(v||'no score yet')}).join('<br>');return}
+  if(go==='room'){const c=$('code').value.replace(/[^\w-]/g,'');if(c)location.search='?room='+c;return}
+  home.hidden=true;free=false;tut.hidden=true;
+  if(go==='tutorial'){$('mode').value='solo';$('mode').onchange();free=true;start();step=0;from=null;tut.hidden=false;scrollTo(0,0)}
+  if(go==='match'||go==='solo'){$('mode').value=go;$('mode').onchange()}
+  if(go==='online')$('online').click();
+  if(go==='settings'){$('mode').value='solo';$('mode').onchange();free=true;start();$('settings').open=true;$('msg').textContent='Test drive: no timer or score. Scroll down to change settings.';scrollTo(0,0)}
+};
+// skin boxes: coins come from finishing matches, never from money
+const SKINS=[['Forest','Common','#3f7d4e'],['Ocean','Common','#3b78a8'],['Crimson','Rare','#b3263a'],['Violet','Rare','#7c4dc4'],['Neon','Epic','#39ff88'],['Galaxy','Epic','#3b2bd9'],['Gold','Legendary','#ffc933']];
+const ODDS={Common:60,Rare:25,Epic:12,Legendary:3},PRICE=100;
+var loot={coins:100,own:{},use:{}};
+try{Object.assign(loot,JSON.parse(localStorage.getItem('override-skins'))||{})}catch(e){}
+function keep(){try{localStorage.setItem('override-skins',JSON.stringify(loot))}catch(e){}}
+function paint3d(group,sk){
+  const hsl={};
+  group.traverse(o=>{
+    if(!o.isMesh||!o.material.color)return;o.material.color.getHSL(hsl);
+    if(hsl.s>.25||hsl.l<.3)return;
+    const m=o.material.clone();m.color.set(sk[2]);
+    if(sk[1]==='Epic'){m.emissive.set(sk[2]);m.emissiveIntensity=.35}
+    if(sk[1]==='Legendary'){m.metalness=.8;m.roughness=.25;m.emissive.set('#5a3d00')}
+    o.material=m});
+}
+function wornBy(){ // robot number -> skin name
+  const out={};
+  if(!net||!room){out[mine]=bots[mine]&&loot.use[bots[mine].type];return out}
+  const peers=room.peers(),host=peers.find(p=>p.presence.h),seatMap=net==='host'?seats:(host&&host.presence.s&&host.presence.s.seats)||{};
+  peers.forEach(p=>{const n=p.presence.h?0:seatMap[p.peer];if(n!==undefined)out[n]=p.presence.sk});
+  return out;
+}
+function paintSkin(){
+  Object.entries(wornBy()).forEach(([n,name])=>{const sk=SKINS.find(k=>k[0]===name);if(sk&&robots[n])paint3d(robots[n],sk)});
+}
+// preview: a spinning copy of the chosen robot
+let view=null,looking='';
+const canvas=document.createElement('canvas');canvas.style.cssText='width:100%;max-width:320px;display:block;margin:8px auto';
+function preview(){
+  if(!view){
+    const r=new THREE.WebGLRenderer({canvas,antialias:true,alpha:true});r.setSize(320,240,false);
+    const sc=new THREE.Scene(),cm=new THREE.PerspectiveCamera(40,4/3,.1,20),sun2=new THREE.DirectionalLight('#ffffff',.6);
+    sun2.position.set(2,4,3);sc.add(new THREE.HemisphereLight('#ffffff','#556070',.8),sun2);
+    cm.position.set(1.4,1.2,1.7);cm.lookAt(0,.4,0);view={r,sc,cm,o:null};
+    setInterval(()=>{if(!home.hidden&&!shop.hidden&&view.o){view.o.rotation.y+=.03;view.r.render(view.sc,view.cm)}},40);
+  }
+  if(view.o)view.sc.remove(view.o);
+  view.o=robot({...bots[mine],type:pick,pin:null,cup:false});view.o.update(.5,false);
+  const sk=SKINS.find(k=>k[0]===looking);if(sk)paint3d(view.o,sk);
+  view.sc.add(view.o);view.r.render(view.sc,view.cm);
+}
+const shop=document.createElement('div');shop.hidden=true;shop.style.marginTop='12px';home.append(shop);
+let pick=$('bot').value;
+function showShop(msg){
+  const have=loot.own[pick]||[];
+  shop.innerHTML='<p><b>Coins: '+loot.coins+'</b></p><select id="lootBot">'+[...$('bot').options].map(o=>'<option value="'+o.value+'"'+(o.value===pick?' selected':'')+'>'+o.text.split(':')[0]+'</option>').join('')+'</select>'
+    +'<button data-open>Open box ('+PRICE+' coins)</button><p role="status">'+msg+'</p><p>Chances: '+Object.entries(ODDS).map(([r,p])=>r+' '+p+'%').join(', ')+'. A repeat gives back 30 coins. Each finished game pays 10 coins plus your team’s score.</p>'
+    +'<p>Tap a skin to preview it:</p>'+['',...SKINS.map(k=>k[0])].map(n=>{const k=SKINS.find(x=>x[0]===n);return '<button data-look="'+n+'">'+(looking===n?'▶ ':'')+((loot.use[pick]||'')===n?'✓ ':'')+(k?n+' ('+k[1]+')'+(have.includes(n)?'':' 🔒'):'Default look')+'</button>'}).join('');
+  const owned=!looking||have.includes(looking),worn=(loot.use[pick]||'')===looking;
+  shop.append(canvas);
+  shop.insertAdjacentHTML('beforeend','<button data-equip '+(!owned||worn?'disabled':'')+'>'+(worn?'Equipped':owned?'Put it on':'Locked: get it from a box')+'</button>');
+  preview();
+}
+shop.onchange=e=>{if(e.target.id==='lootBot'){pick=e.target.value;looking=loot.use[pick]||'';showShop('')}};
+shop.onclick=e=>{
+  const d=e.target.dataset;
+  if('look' in d){looking=d.look;showShop('')}
+  if('equip' in d){loot.use[pick]=looking;keep();owner=null;showShop('')}
+  if('open' in d){
+    if(loot.coins<PRICE){showShop('Not enough coins yet.');return}
+    let roll=Math.random()*100;const rar=Object.keys(ODDS).find(r=>(roll-=ODDS[r])<0)||'Common';
+    const pool_=SKINS.filter(k=>k[1]===rar),got=pool_[Math.random()*pool_.length|0][0];
+    looking=got;const have=loot.own[pick]=loot.own[pick]||[],dup=have.includes(got);
+    loot.coins-=PRICE-(dup?30:0);if(!dup)have.push(got);keep();
+    showShop('<b>'+rar+': '+got+'!</b>'+(dup?' You already had it, so 30 coins came back.':''));
+  }
+};
+
+// tutorial, results and driver names
+const card=()=>{const d=document.createElement('div');d.hidden=true;d.style.cssText='margin:8px 0;padding:10px;border:2px solid var(--ink);border-radius:6px;background:var(--panel);text-align:center';$('toMenu').after(d);return d};
+const tut=card(),end=card(),names=document.createElement('p');$('net').after(names);
+const stacked=()=>goals.reduce((n,g)=>n+g.stack.length,0);
+const STEPS=[
+  ['Drive with the joystick or your drive keys.',(b,f)=>Math.hypot(b.x-f.x,b.y-f.y)>.6],
+  ['Pick something up: press Grab facing a piece, back your intake into one, or visit a loader.',b=>b.pin||b.cup],
+  ['Drive to a goal with a yellow mark and press Place.',(b,f)=>stacked()>f.n],
+  ['Drive to a yellow bar on the wall and press Toggle.',(b,f)=>togs.join('')!==f.t],
+  ['Tutorial done! Tap Menu to play a match.',()=>false]];
+let step=0,from=null,shown=false;
+setInterval(()=>{
+  if(!tut.hidden&&bots[0]){
+    const b=bots[0];from=from||{x:b.x,y:b.y,n:stacked(),t:togs.join('')};
+    if(STEPS[step][1](b,from)){step++;from=null}
+    const h='<b>'+STEPS[step][0]+'</b>'+(step<4?' <button data-skip>Skip</button>':'');
+    if(tut.dataset.h!==h){tut.dataset.h=h;tut.innerHTML=h}
+  }
+  const over=!free&&home.hidden&&time<=0;
+  if(over&&!shown){
+    const won=10+scores()[bots[mine].t];loot.coins+=won;keep();
+    const s=scores(),solo=$('mode').value==='solo';
+    end.innerHTML='<h2>'+(solo?'Time!':s.r>s.b?'Red wins':s.b>s.r?'Blue wins':'Tie')+'</h2><p>Red '+s.r+(solo?'':' · Blue '+s.b)+'</p>'+(solo?'':'<p>Autonomous bonus: red '+bonus.r+', blue '+bonus.b+'</p>')+(net==='guest'?'':'<button data-again>Play again</button>');
+    const extra=finished(scores(),solo);
+    end.insertAdjacentHTML('beforeend','<p><b>+'+won+' coins</b> '+extra+'(you have '+loot.coins+')</p>');
+    end.hidden=false;end.scrollIntoView();
+  }
+  if(!over)end.hidden=true;
+  shown=over;
+  const list=net&&room?room.peers().filter(p=>p.presence.h||p.presence.j).map(p=>p.name||'Driver'):[];
+  names.textContent=list.length?'In this room: '+list.join(', '):'';
+},200);
+tut.onclick=e=>{if('skip' in e.target.dataset){step++;from=null}};
+end.onclick=e=>{if('again' in e.target.dataset){end.hidden=true;start()}};
+// stats and daily challenges, saved with the skins
+const DAILY=[['Finish 3 games','games',3,40],['Score 40 points in one game','best',40,50],['Win a 2v2 match','wins',1,60]];
+function today(){const d=new Date().toDateString();if(!loot.day||loot.day.d!==d)loot.day={d,games:0,best:0,wins:0,paid:{}};return loot.day}
+function finished(sc,solo){
+  const t=today(),st=loot.stats=loot.stats||{games:0,wins:0,best:0,points:0},me=bots[mine].t,pts=sc[me],win=!solo&&pts>sc[me==='r'?'b':'r'];
+  st.games++;t.games++;st.points+=pts;st.best=Math.max(st.best,pts);t.best=Math.max(t.best,pts);
+  if(win){st.wins++;t.wins++;party()}
+  let text='';
+  DAILY.forEach(([name,key,need,pay])=>{if(t[key]>=need&&!t.paid[key]){t.paid[key]=1;loot.coins+=pay;text+='<br>Challenge done: '+name+' +'+pay+'<br>'}});
+  keep();return text;
+}
+function dailyText(){const t=today();return DAILY.map(([n,k,need,pay])=>n+': '+(t.paid[k]?'done ✓':Math.min(t[k],need)+'/'+need)+' ('+pay+' coins)').join('<br>')}
+function statsText(){const t=loot.stats||{games:0,wins:0,best:0,points:0};return 'Games: '+t.games+'<br>2v2 wins: '+t.wins+'<br>Best score: '+t.best+'<br>Average score: '+(t.games?Math.round(t.points/t.games):0)}
+function party(){
+  beep(520);setTimeout(()=>beep(660),150);setTimeout(()=>beep(880,2),300);
+  if(matchMedia('(prefers-reduced-motion: reduce)').matches)return;
+  for(let i=0;i<60;i++){const c=document.createElement('i');c.style.cssText='position:fixed;z-index:30;top:-12px;width:8px;height:12px;pointer-events:none;left:'+Math.random()*100+'vw;background:'+['#d63a44','#2b6fd0','#f2c21b','#39ff88'][i%4];
+    document.body.append(c);c.animate([{transform:'none'},{transform:'translateY(105vh) rotate(720deg)'}],{duration:1500+Math.random()*1500,fill:'forwards'}).onfinish=()=>c.remove()}
+}
+// action sounds, and sharing my skin with the room
+let had=0,built=0,flipped='',sent_='',sentRoom=null,looks='';
+setInterval(()=>{
+  const b=bots[mine];if(!b)return;
+  const hold=(b.pin?1:0)+(b.cup?1:0),n=stacked(),t=togs.join('');
+  if(running){if(hold>had)beep(990);if(n>built&&hold<had)beep(1320,2);if(t!==flipped)beep(440)}
+  had=hold;built=n;flipped=t;
+  if(net&&room){const mySkin=loot.use[net==='host'?bots[0].type:$('bot').value]||'';
+    if(room!==sentRoom||mySkin!==sent_){sentRoom=room;sent_=mySkin;room.presence({sk:mySkin}).catch(()=>{})}}
+  const now=JSON.stringify(wornBy());if(now!==looks){looks=now;owner=null}
+},200);
+// pause menu
+const pauseBtn=document.createElement('button');pauseBtn.textContent='⏸ Pause';pauseBtn.style.margin='0 0 8px 8px';toMenu.after(pauseBtn);
+const paused=document.createElement('div');paused.hidden=true;
+paused.style.cssText='position:fixed;inset:0;z-index:15;background:#000c;display:grid;place-content:center;gap:12px;min-width:100%';
+paused.innerHTML=['Resume','Restart','Settings','Quit'].map(x=>'<button data-p="'+x+'">'+x+'</button>').join('');
+const hide=()=>{paused.hidden=true;paused.style.display='none'};hide();document.body.append(paused);
+pauseBtn.onclick=()=>{pauseBtn.blur();if(running&&net!=='guest')start();paused.querySelector('[data-p=Restart]').hidden=net==='guest';paused.hidden=false;paused.style.display='grid'};
+paused.onclick=e=>{
+  const p=e.target.dataset.p;if(!p)return;hide();
+  if(p==='Resume'&&!running&&started)start();
+  if(p==='Restart'){$('mode').onchange();start()}
+  if(p==='Settings'){$('settings').open=true;$('settings').scrollIntoView()}
+  if(p==='Quit')toMenu.click();
+};
+addEventListener('keydown',e=>{if(!home.hidden)e.stopImmediatePropagation()},true);
+
 </script></body></html>
