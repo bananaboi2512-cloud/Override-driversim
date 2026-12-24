@@ -588,7 +588,7 @@ function loop(now){
     bots.filter(b=>auto||!b.me).forEach(b=>think(b,b.t==='b'?dt*(S.bot||100)/100:dt));netDrive(dt);collide();pieces();
     bots.forEach(b=>{lifting(b,dt);intake(b,dt);if(!auto)autoLoad(b,dt)});
     loaders.forEach((l,i)=>{if(!bots.some(b=>b.t===l.t&&dist(b,l.x,l.y)<.85))fill(i)});
-    if(auto){auto=Math.max(0,auto-dt);if(!auto){const a=scores();bonus=a.r>a.b?{r:12,b:0}:a.b>a.r?{r:0,b:12}:{r:6,b:6};$('msg').textContent='Driver control. Take over!';beep(880,2)}}
+    if(auto){auto=Math.max(0,auto-dt);if(!auto&&$('mode').value==='solo')time=0;else if(!auto){const a=scores();bonus=a.r>a.b?{r:12,b:0}:a.b>a.r?{r:0,b:12}:{r:6,b:6};$('msg').textContent='Driver control. Take over!';beep(880,2)}}
     else if(time>30&&time-dt<=30){time-=dt;beep(520,2);$('msg').textContent='30 seconds left.'}
     else time-=dt;
     if(free)time=60;
@@ -596,7 +596,7 @@ function loop(now){
       time=0;running=started=false;const s=scores();$('go').textContent='Play again';
       $('msg').textContent=$('mode').value==='solo'?'Time. You scored '+s.r+'.':'Time. '+(s.r>s.b?'Red wins, ':s.b>s.r?'Blue wins, ':'Tie, ')+s.r+' to '+s.b+'.';
       beep(330,3);
-      if($('mode').value==='solo'&&s.r>readBest()){try{localStorage.setItem(bestKey(),s.r)}catch(e){}$('msg').textContent+=' New best!';showBest()}
+      if($('mode').value==='solo'&&!window.codedRun&&s.r>readBest()){try{localStorage.setItem(bestKey(),s.r)}catch(e){}$('msg').textContent+=' New best!';showBest()}
     }
   }
   const s=scores(),t=Math.ceil(auto||time);
@@ -790,16 +790,33 @@ const BOXES={Bronze:[50,{Common:75,Rare:20,Epic:4.5,Legendary:.5}],Silver:[PRICE
 var loot={coins:100,own:{},use:{}};
 try{Object.assign(loot,JSON.parse(localStorage.getItem('override-skins'))||{})}catch(e){}
 function keep(){try{localStorage.setItem('override-skins',JSON.stringify(loot))}catch(e){}}
+// Pink Paws wrap: stripes, paw prints and bows drawn on a canvas
+let pawTex;
+function pawWrap(){
+  if(pawTex)return pawTex;
+  const c=document.createElement('canvas');c.width=c.height=128;const g=c.getContext('2d');
+  g.fillStyle='#18171c';g.fillRect(0,0,128,128);
+  g.strokeStyle='#ff8fc7';g.lineWidth=11;g.beginPath();g.moveTo(-10,138);g.lineTo(138,-10);g.stroke();
+  g.fillStyle='#ff8fc7';
+  const dot=(x,y,rx,ry)=>{g.beginPath();g.ellipse(x,y,rx,ry,0,0,7);g.fill()};
+  dot(34,44,14,12);[[15,28],[27,17],[43,17],[55,28]].forEach(([x,y])=>dot(x,y,6,8));
+  [[-1,74],[1,110]].forEach(([d,x])=>{g.beginPath();g.moveTo(92,94);g.lineTo(x,80);g.lineTo(x,108);g.fill()});dot(92,94,7,7);
+  return pawTex=new THREE.CanvasTexture(c);
+}
 function paint3d(group,sk){
   const hsl={};
   group.traverse(o=>{
     if(!o.isMesh||!o.material.color)return;o.material.color.getHSL(hsl);
     if(hsl.s>.25||hsl.l<.3)return;
     const m=o.material.clone();m.color.set(sk[2]);
+    if(sk[0]==='Pink Paws'){m.color.set('#ffffff');m.map=pawWrap();o.material=m;return}
     if(sk[1]==='Epic'){m.emissive.set(sk[2]);m.emissiveIntensity=.35}
     if(sk[1]==='Legendary'){m.metalness=.8;m.roughness=.25;m.emissive.set(sk[0]==='Gold'?'#5a3d00':sk[2]);if(sk[0]!=='Gold')m.emissive.multiplyScalar(.25)}
     o.material=m});
 }
+SKINS.push(['Pink Paws','Legendary','#ff8fc7']);
+// free for every robot
+['cascade','six','four','dr4b'].forEach(t=>{const a=loot.own[t]=loot.own[t]||[];if(!a.includes('Pink Paws'))a.push('Pink Paws')});
 function wornBy(){ // robot number -> skin name
   const out={};
   if(!net||!room){out[mine]=bots[mine]&&loot.use[bots[mine].type];return out}
@@ -1126,8 +1143,14 @@ menu.querySelector('[data-go=best]').before(w,o,file);
 // write your own autonomous: simple commands or VEX-style C++
 (()=>{
 const read=(k,d)=>{try{return localStorage.getItem(k)??d}catch(e){return d}},write=(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}};
-let mode=read('override-auto-mode','simple'),use=read('override-auto-use','0')==='1',testing=false,gen=null,lastAuto=0,msg='';
-const code={simple:read('override-auto','forward 1\nwait 0.5'),vex:read('override-auto-vex','#include "vex.h"\nusing namespace vex;\n\nint main() {\n  for (int i = 0; i < 2; i++) {\n    Drivetrain.driveFor(forward, 12, inches);\n    Drivetrain.turnFor(right, 90, degrees);\n  }\n}')};
+let testing=false,gen=null,lastAuto=0,msg='',edit='match';
+const first={simple:read('override-auto','forward 1\nwait 0.5'),vex:read('override-auto-vex','#include "vex.h"\nusing namespace vex;\n\nint main() {\n  for (int i = 0; i < 2; i++) {\n    Drivetrain.driveFor(forward, 12, inches);\n    Drivetrain.turnFor(right, 90, degrees);\n  }\n}')};
+// one program for the full match (15 s) and one for skills (60 s)
+const KINDS={match:'',skills:'-skills'},code={},mode={},use={};
+for(const k in KINDS){const x=KINDS[k];
+  mode[k]=read('override-auto-mode'+x,'simple');use[k]=read('override-auto-use'+x,'0')==='1';
+  code[k]={simple:read('override-auto'+x,first.simple),vex:read('override-auto-vex'+x,first.vex)}}
+const kind=()=>$('mode').value==='solo'?'skills':'match';
 const ROLES={left:'Left motors',right:'Right motors',lift:'Lift',claw:'Claw',intake:'Intake',wrist:'Wrist',toggle:'Toggle'};
 let names={left:'LeftMotor',right:'RightMotor',lift:'Lift',claw:'Claw',intake:'Intake',wrist:'Wrist',toggle:'Toggle'};
 try{Object.assign(names,JSON.parse(read('override-motors','{}')))}catch(e){}
@@ -1191,9 +1214,9 @@ function build(src){
   return Function(...Object.keys(env),'"use strict";'+js+'\nreturn typeof autonomous==="function"?autonomous:typeof main==="function"?main:null').bind(null,...Object.values(env));
 }
 const SIMPLE={forward:v=>`Drivetrain.driveFor(forward,${v*24},inches)`,back:v=>`Drivetrain.driveFor(reverse,${v*24},inches)`,left:v=>`Drivetrain.turnFor(left,${v},degrees)`,right:v=>`Drivetrain.turnFor(right,${v},degrees)`,wait:v=>`wait(${v},seconds)`,grab:()=>'Claw.close()',place:()=>'Claw.open()',toggle:()=>'Toggle.spin(forward)',flip:()=>'Wrist.spin(forward)'};
-function program(){
-  if(mode==='vex'){const make=build(code.vex);if(!make())throw Error('Add int main() or void autonomous().');return make}
-  const lines=code.simple.split('\n').map((line,i)=>{const [c,v]=line.trim().toLowerCase().split(/\s+/);if(!c)return'';
+function program(k){
+  if(mode[k]==='vex'){const make=build(code[k].vex);if(!make())throw Error('Add int main() or void autonomous().');return make}
+  const lines=code[k].simple.split('\n').map((line,i)=>{const [c,v]=line.trim().toLowerCase().split(/\s+/);if(!c)return'';
     if(!SIMPLE[c]||v!==undefined&&!(v>=0))throw Error('Check line '+(i+1)+'.');return SIMPLE[c](+(v??(c==='wait'?.5:c==='left'||c==='right'?90:1)))+';'});
   const saved=names;names={...names,claw:'Claw',toggle:'Toggle',wrist:'Wrist'};
   try{return build('void autonomous(){\n'+lines.join('\n')+'\n}')}finally{names=saved}
@@ -1201,7 +1224,7 @@ function program(){
 function begin(b){
   B=b;T=0;n=0;head=b.a;lift=null;liftDir=0;vel=turnVel=.5;msg='';
   side={left:{v:0,left:0,pos:0,speed:.5},right:{v:0,left:0,pos:0,speed:.5}};
-  try{gen=program()()()}catch(e){gen=null;msg=e.message}
+  try{gen=program(kind())()()}catch(e){fail(e)}
 }
 const fail=e=>{gen=null;msg=e.message;$('msg').textContent='Code error: '+msg};
 function run(b,dt){
@@ -1211,35 +1234,44 @@ function run(b,dt){
   move(b,a,c,dt);
   for(const [s,x] of [[l,a],[r,c]]){const d=x*2.2*b.spd*dt*DEG;s.pos+=d;s.left-=Math.abs(d);if(s.left<.5)s.left=0}
 }
-const bot=think;think=(b,dt)=>{if(b===bots[0]&&auto&&(testing||use))run(b,dt);else bot(b,dt)};
+const bot=think;think=(b,dt)=>{if(b===bots[0]&&auto&&(testing||use[kind()]))run(b,dt);else bot(b,dt)};
 const autoLift=lifting;
-lifting=(b,dt)=>{if(b===bots[0]&&auto&&(testing||use)&&!b.job&&(lift!==null||liftDir)){const s=1.3*b.spd*dt;
+lifting=(b,dt)=>{if(b===bots[0]&&auto&&(testing||use[kind()])&&!b.job&&(lift!==null||liftDir)){const s=1.3*b.spd*dt;
   if(liftDir)b.h=Math.max(0,Math.min(1.6,b.h+liftDir*s));else b.h+=Math.max(-s,Math.min(s,lift-b.h));return}autoLift(b,dt)};
+const plain=reset;
+reset=()=>{plain();testing=false;lastAuto=0;
+  window.codedRun=!net&&!free&&kind()==='skills'&&use.skills;
+  if(window.codedRun)auto=60};
 const panel=document.createElement('div');panel.hidden=true;
 panel.style.cssText='position:fixed;inset:0;z-index:24;background:var(--bg);color:var(--ink);overflow:auto;padding:calc(env(safe-area-inset-top,0px) + 12px) 16px 24px';
-panel.innerHTML='<div style="max-width:560px;margin:auto"><h2>My autonomous (15 seconds)</h2><p><button data-mode="simple">Simple commands</button> <button data-mode="vex">VEX code</button></p><p id="a_help"></p><textarea id="a_code" rows="14" spellcheck="false" autocapitalize="off" autocorrect="off" autocomplete="off" wrap="off" style="width:100%;box-sizing:border-box;font:16px monospace"></textarea><p id="a_msg" role="status"></p><details id="a_motors"><summary>My motor names</summary><p>Type the names your code uses. Separate several with commas.</p></details><p><label><input type="checkbox" style="width:auto" id="a_use"> Use my code in 2v2 matches</label></p><p><button id="a_test">Run test</button> <button id="a_close">Close</button></p></div>';
+panel.innerHTML='<div style="max-width:560px;margin:auto"><h2>My autonomous code</h2><p><button data-kind="match">Full match (15 s auto)</button> <button data-kind="skills">Skills (60 s auto)</button></p><p><button data-mode="simple">Simple commands</button> <button data-mode="vex">VEX code</button></p><p id="a_help"></p><textarea id="a_code" rows="14" spellcheck="false" autocapitalize="off" autocorrect="off" autocomplete="off" wrap="off" style="width:100%;box-sizing:border-box;font:16px monospace"></textarea><p id="a_msg" role="status"></p><details id="a_motors"><summary>My motor names</summary><p>Type the names your code uses. Separate several with commas.</p></details><p><label><input type="checkbox" style="width:auto" id="a_use"> <span id="a_uselabel"></span></label></p><p><button id="a_test">Run it now</button> <button id="a_close">Close</button></p></div>';
 document.body.append(panel);
 const area=$('a_code');area.onkeydown=e=>e.stopPropagation();
 function show(){
-  area.value=code[mode];$('a_motors').hidden=mode!=='vex';$('a_msg').textContent='';
-  $('a_help').textContent=mode==='vex'?'VEXcode-style C++ with loops, ifs, variables and functions. Sensors: Inertial.rotation() and motor position().':'One per line: forward, back (tiles), left, right (degrees), wait (seconds), grab, place, toggle, flip.';
-  panel.querySelectorAll('[data-mode]').forEach(x=>x.style.background=x.dataset.mode===mode?'#f2c21b':'');
+  const m=mode[edit];area.value=code[edit][m];$('a_motors').hidden=m!=='vex';$('a_use').checked=use[edit];
+  $('a_uselabel').textContent=edit==='match'?'Use this code in single player and multiplayer matches I host':'Use this code when I play Skills';
+  panel.querySelectorAll('[data-kind]').forEach(x=>x.style.background=x.dataset.kind===edit?'#f2c21b':'');$('a_msg').textContent='';
+  $('a_help').textContent=m==='vex'?'VEXcode-style C++ with loops, ifs, variables and functions. Sensors: Inertial.rotation() and motor position().':'One per line: forward, back (tiles), left, right (degrees), wait (seconds), grab, place, toggle, flip.';
+  panel.querySelectorAll('[data-mode]').forEach(x=>x.style.background=x.dataset.mode===m?'#f2c21b':'');
 }
-panel.querySelectorAll('[data-mode]').forEach(x=>x.onclick=()=>{mode=x.dataset.mode;write('override-auto-mode',mode);show()});
-area.oninput=()=>{code[mode]=area.value;write(mode==='vex'?'override-auto-vex':'override-auto',area.value);$('a_msg').textContent=''};
+panel.querySelectorAll('[data-mode]').forEach(x=>x.onclick=()=>{mode[edit]=x.dataset.mode;write('override-auto-mode'+KINDS[edit],mode[edit]);show()});
+panel.querySelectorAll('[data-kind]').forEach(x=>x.onclick=()=>{edit=x.dataset.kind;show()});
+area.oninput=()=>{code[edit][mode[edit]]=area.value;write((mode[edit]==='vex'?'override-auto-vex':'override-auto')+KINDS[edit],area.value);$('a_msg').textContent=''};
 for(const role in ROLES){const l=document.createElement('p');l.innerHTML='<label>'+ROLES[role]+' <input style="width:200px"></label>';const i=l.querySelector('input');i.value=names[role];i.onkeydown=e=>e.stopPropagation();i.oninput=()=>{names[role]=i.value;write('override-motors',JSON.stringify(names))};$('a_motors').append(l)}
-$('a_use').checked=use;$('a_use').onchange=e=>{use=e.target.checked;write('override-auto-use',use?'1':'0')};
-const check=()=>{try{program()();return true}catch(e){$('a_msg').textContent=e.message;return false}};
+$('a_use').onchange=e=>{use[edit]=e.target.checked;write('override-auto-use'+KINDS[edit],use[edit]?'1':'0')};
+const check=()=>{try{program(edit)();return true}catch(e){$('a_msg').textContent=e.message;return false}};
 $('a_close').onclick=()=>panel.hidden=true;
 $('a_test').onclick=()=>{
   if(net||!check())return;
-  panel.hidden=true;home.hidden=true;$('mode').value='solo';$('mode').onchange();
-  free=true;testing=true;msg='';lastAuto=0;auto=15;started=running=true;$('msg').textContent='Testing your autonomous…';scrollTo(0,0);
+  panel.hidden=true;home.hidden=true;tut.hidden=true;free=false;
+  const skills=edit==='skills';$('mode').value=skills?'solo':'match';$('mode').onchange();
+  testing=true;msg='';auto=skills?60:15;window.codedRun=skills;
+  started=running=true;$('go').textContent='Pause';$('msg').textContent='Running your autonomous…';scrollTo(0,0);
 };
 setInterval(()=>{
   if(!testing)return;
   if(!home.hidden){testing=false;return}
-  if(!auto){testing=false;running=false;$('msg').textContent=msg?'Code error: '+msg:'Test finished: '+scores().r+' points. Open Menu to edit your code.'}
+  if(!auto){testing=false;if(msg)$('msg').textContent='Code error: '+msg}
 },100);
 const open=document.createElement('button');open.textContent='Code autonomous';
 open.onclick=()=>{show();panel.hidden=false};
