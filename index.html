@@ -104,8 +104,7 @@ function reset(){
   const mk=(x,y,a,t,me)=>({x,y,a,t,me,pin:[t,'y'],cup:false,wait:0,stuck:0,lift:0,up:0,h:0,type:'six',spd:1,reach:.55,mass:1});
   bots=[mk(.35,3.5,0,'r',true)];
   const ty=$('bot').value,[spd,reach,mass]=TYPES[ty];Object.assign(bots[0],{type:ty,spd,reach,mass});
-  // intake robots start empty, so the first pin can be sucked up
-  if(INTAKE[ty])bots[0].pin=null;
+  // every robot starts holding one preload pin, like a real match
   if(!solo)bots.push(mk(2.5,5.65,-1.57,'r'),mk(5.65,2.5,3.14,'b'),mk(3.5,.35,1.57,'b'));
   bots.slice(1).forEach((q,i)=>{q.type=['cascade','four','six'][i];[q.spd,q.reach,q.mass]=TYPES[q.type]});
   if(net==='host')seatRobots();
@@ -325,14 +324,16 @@ addEventListener('keydown',e=>{
 });
 addEventListener('keyup',e=>keys[bound(e.code)]=false);
 addEventListener('blur',()=>keys={});
+const PADS={grab:['Grab',0],place:['Place',1],flip:['Toggle',2],turn:['Flip pin',3],intake:['Intake',5],up:['Lift up',7],down:['Lift down',6],pause:['Start / pause',9]};
+function padMap(){const m={};for(const k in PADS)m[k]=S.pad?.[k]??PADS[k][1];return m}
 function input(dt){
   const k=c=>keys[c]?1:0,tank=$('drive').value==='tank';
   let pad=null;try{pad=[...navigator.getGamepads()].find(p=>p)}catch(e){}
   $('pad').textContent=pad?'Controller connected':'No controller yet (press any button on it)';
-  const ax=i=>pad&&Math.abs(pad.axes[i]||0)>S.dead/100?pad.axes[i]:0;
+  const ax=n=>{const i=S.sticks?(n+2)%4:n;return pad&&Math.abs(pad.axes[i]||0)>S.dead/100?pad.axes[i]:0};
   if(pad){
-    const now={};[0,1,2,3,5,9].forEach(i=>now[i]=!!pad.buttons[i]?.pressed);
-    if(now[0]&&!prev[0])act('grab');if(now[1]&&!prev[1])act('place');if(now[2]&&!prev[2])act('flip');if(now[3]&&!prev[3])act('turn');if(now[9]&&!prev[9])start();if(now[5]&&!prev[5])toggleIntake();
+    const now={},m=padMap(),hit=k=>now[m[k]]&&!prev[m[k]];Object.values(m).forEach(i=>now[i]=!!pad.buttons[i]?.pressed);
+    if(!window.padWait){['grab','place','flip','turn'].forEach(k=>{if(hit(k))act(k)});if(hit('pause'))start();if(hit('intake'))toggleIntake()}
     prev=now;
   }
   if(!running||auto)return;
@@ -650,7 +651,7 @@ function seatUp(){
 // robot picks apply when the field is reset
 function seatRobots(){
   seatUp().forEach(p=>{const b=bots[seats[p.peer]],ty=p.presence.ty;if(!b||!own(TYPES,ty))return;
-    b.type=ty;[b.spd,b.reach,b.mass]=TYPES[ty];b.pin=INTAKE[ty]?null:[b.t,'y']});
+    b.type=ty;[b.spd,b.reach,b.mass]=TYPES[ty];b.pin=[b.t,'y']});
 }
 function netUI(text){
   $('online').textContent=net?'Leave online':'Play online';$('net').textContent=text;
@@ -720,7 +721,7 @@ function goOnline(){
 var DEF={bot:100,vol:50,turn:100,size:100,dead:12,swap:false,low:false,keys:{},drive:'',cam:''};
 var S={...DEF,keys:{}};
 try{Object.assign(S,JSON.parse(localStorage.getItem('override-settings'))||{})}catch(e){}
-var BINDS={KeyW:'Forward (left side in tank)',KeyS:'Back (left side in tank)',KeyA:'Turn left',KeyD:'Turn right',ArrowUp:'Forward (right side in tank)',ArrowDown:'Back (right side in tank)',ArrowLeft:'Turn left (second key)',ArrowRight:'Turn right (second key)',Space:'Grab',KeyE:'Place',KeyQ:'Toggle',KeyF:'Flip pin',KeyI:'Intake',KeyP:'Start match',KeyR:'Reset'};
+var BINDS={KeyW:'Forward (left side in tank)',KeyS:'Back (left side in tank)',KeyA:'Turn left',KeyD:'Turn right',ArrowUp:'Forward (right side in tank)',ArrowDown:'Back (right side in tank)',ArrowLeft:'Turn left (second key)',ArrowRight:'Turn right (second key)',Space:'Grab',KeyE:'Place',KeyQ:'Toggle',KeyF:'Flip pin',KeyI:'Intake',KeyT:'Lift up',KeyG:'Lift down',KeyP:'Start match',KeyR:'Reset'};
 var waiting=null;
 function keyFor(a){return S.keys[a]||a}
 function bound(code){return Object.keys(BINDS).find(a=>keyFor(a)===code)}
@@ -781,7 +782,11 @@ home.onclick=e=>{
 };
 // skin boxes: coins come from finishing matches, never from money
 const SKINS=[['Forest','Common','#3f7d4e'],['Ocean','Common','#3b78a8'],['Crimson','Rare','#b3263a'],['Violet','Rare','#7c4dc4'],['Neon','Epic','#39ff88'],['Galaxy','Epic','#3b2bd9'],['Gold','Legendary','#ffc933']];
+'Ruby:#c0183c,Scarlet:#e8332a,Coral:#ff6f59,Tangerine:#f58220,Amber:#ffab00,Lemon:#f4e02a,Lime:#8fd127,Emerald:#0f9d58,Mint:#3fd6a4,Teal:#0f8f8f,Aqua:#22d3ee,Sky:#4db5ff,Cobalt:#1f4fd8,Navy:#2b3a8f,Indigo:#4b32c3,Purple:#8e24aa,Magenta:#d81b9c,Pink:#ff5fa2,Rose:#e0567a,Maroon:#8c2338,Copper:#c4703d,Bronze:#a9772f,Olive:#8a8f2a,Sand:#d9bd7a,Cocoa:#8b5a44,Slate:#607d9c,Steel:#8fa3b8,Plum:#7b3f74,Peach:#ffa477,Lavender:#a98ae8'.split(',').forEach(x=>{const [n,c]=x.split(':'),pale='#'+[1,3,5].map(i=>Math.round((parseInt(c.slice(i,i+2),16)+255)/2).toString(16).padStart(2,'0')).join('');
+  SKINS.push([n,'Common',c],['Pastel '+n,'Rare',pale],['Glowing '+n,'Epic',c],['Metallic '+n,'Legendary',c])});
 const ODDS={Common:60,Rare:25,Epic:12,Legendary:3},PRICE=100;
+// name: price and chances for each rarity
+const BOXES={Bronze:[50,{Common:75,Rare:20,Epic:4.5,Legendary:.5}],Silver:[PRICE,ODDS],Gold:[250,{Common:25,Rare:35,Epic:28,Legendary:12}],Diamond:[500,{Common:0,Rare:25,Epic:45,Legendary:30}]};
 var loot={coins:100,own:{},use:{}};
 try{Object.assign(loot,JSON.parse(localStorage.getItem('override-skins'))||{})}catch(e){}
 function keep(){try{localStorage.setItem('override-skins',JSON.stringify(loot))}catch(e){}}
@@ -792,7 +797,7 @@ function paint3d(group,sk){
     if(hsl.s>.25||hsl.l<.3)return;
     const m=o.material.clone();m.color.set(sk[2]);
     if(sk[1]==='Epic'){m.emissive.set(sk[2]);m.emissiveIntensity=.35}
-    if(sk[1]==='Legendary'){m.metalness=.8;m.roughness=.25;m.emissive.set('#5a3d00')}
+    if(sk[1]==='Legendary'){m.metalness=.8;m.roughness=.25;m.emissive.set(sk[0]==='Gold'?'#5a3d00':sk[2]);if(sk[0]!=='Gold')m.emissive.multiplyScalar(.25)}
     o.material=m});
 }
 function wornBy(){ // robot number -> skin name
@@ -806,7 +811,7 @@ function paintSkin(){
   Object.entries(wornBy()).forEach(([n,name])=>{const sk=SKINS.find(k=>k[0]===name);if(sk&&robots[n])paint3d(robots[n],sk)});
 }
 // preview: a spinning copy of the chosen robot
-let view=null,looking='';
+let view=null,looking='',ownedOnly=false;
 const canvas=document.createElement('canvas');canvas.style.cssText='width:100%;max-width:320px;display:block;margin:8px auto';
 function preview(){
   if(!view){
@@ -826,8 +831,8 @@ let pick=$('bot').value;
 function showShop(msg){
   const have=loot.own[pick]||[];
   shop.innerHTML='<p><b>Coins: '+loot.coins+'</b></p><select id="lootBot">'+[...$('bot').options].map(o=>'<option value="'+o.value+'"'+(o.value===pick?' selected':'')+'>'+o.text.split(':')[0]+'</option>').join('')+'</select>'
-    +'<button data-open>Open box ('+PRICE+' coins)</button><p role="status">'+msg+'</p><p>Chances: '+Object.entries(ODDS).map(([r,p])=>r+' '+p+'%').join(', ')+'. A repeat gives back 30 coins. Each finished game pays 10 coins plus your team’s score.</p>'
-    +'<p>Tap a skin to preview it:</p>'+['',...SKINS.map(k=>k[0])].map(n=>{const k=SKINS.find(x=>x[0]===n);return '<button data-look="'+n+'">'+(looking===n?'▶ ':'')+((loot.use[pick]||'')===n?'✓ ':'')+(k?n+' ('+k[1]+')'+(have.includes(n)?'':' 🔒'):'Default look')+'</button>'}).join('');
+    +Object.entries(BOXES).map(([n,[cost,odds]])=>'<p><button data-open="'+n+'">'+n+' box ('+cost+' coins)</button><br>'+Object.entries(odds).filter(o=>o[1]).map(([r,p])=>r+' '+p+'%').join(', ')+'</p>').join('')+'<p role="status">'+msg+'</p><p>A repeat gives back half the price of that box. Each finished game pays 10 coins plus your team’s score.</p>'
+    +'<p>Tap a skin to preview it ('+have.length+' of '+SKINS.length+' unlocked):</p><p>'+[['','All'],['1','My skins']].map(([v,t])=>'<button data-tab="'+v+'" aria-pressed="'+(ownedOnly===!!v)+'" style="margin-right:6px'+(ownedOnly===!!v?';background:#f2c21b;color:#17202a':'')+'">'+t+'</button>').join('')+'</p><div style="max-height:240px;overflow:auto">'+['',...SKINS.map(k=>k[0]).filter(n=>!ownedOnly||have.includes(n))].map(n=>{const k=SKINS.find(x=>x[0]===n);return '<button data-look="'+n+'">'+(looking===n?'▶ ':'')+((loot.use[pick]||'')===n?'✓ ':'')+(k?n+' ('+k[1]+')'+(have.includes(n)?'':' 🔒'):'Default look')+'</button>'}).join('')+'</div>';
   const owned=!looking||have.includes(looking),worn=(loot.use[pick]||'')===looking;
   shop.append(canvas);
   shop.insertAdjacentHTML('beforeend','<button data-equip '+(!owned||worn?'disabled':'')+'>'+(worn?'Equipped':owned?'Put it on':'Locked: get it from a box')+'</button>');
@@ -838,13 +843,15 @@ shop.onclick=e=>{
   const d=e.target.dataset;
   if('look' in d){looking=d.look;showShop('')}
   if('equip' in d){loot.use[pick]=looking;keep();owner=null;showShop('')}
+  if('tab' in d){ownedOnly=!!d.tab;showShop('')}
   if('open' in d){
-    if(loot.coins<PRICE){showShop('Not enough coins yet.');return}
-    let roll=Math.random()*100;const rar=Object.keys(ODDS).find(r=>(roll-=ODDS[r])<0)||'Common';
+    const [cost,odds]=BOXES[d.open];
+    if(loot.coins<cost){showShop('Not enough coins yet.');return}
+    let roll=Math.random()*100;const rar=Object.keys(odds).find(r=>(roll-=odds[r])<0)||'Common';
     const pool_=SKINS.filter(k=>k[1]===rar),got=pool_[Math.random()*pool_.length|0][0];
     looking=got;const have=loot.own[pick]=loot.own[pick]||[],dup=have.includes(got);
-    loot.coins-=PRICE-(dup?30:0);if(!dup)have.push(got);keep();
-    showShop('<b>'+rar+': '+got+'!</b>'+(dup?' You already had it, so 30 coins came back.':''));
+    loot.coins-=cost-(dup?cost/2:0);if(!dup)have.push(got);keep();
+    showShop('<b>'+rar+': '+got+'!</b>'+(dup?' You already had it, so '+cost/2+' coins came back.':''));
   }
 };
 
@@ -854,8 +861,8 @@ const tut=card(),end=card(),names=document.createElement('p');$('net').after(nam
 const stacked=()=>goals.reduce((n,g)=>n+g.stack.length,0);
 const STEPS=[
   ['Drive with the joystick or your drive keys.',(b,f)=>Math.hypot(b.x-f.x,b.y-f.y)>.6],
+  ['Score your preload pin: drive to a goal with a yellow mark, raise the lift above it, then lower it (or press Place with manual lift off).',(b,f)=>stacked()>f.n],
   ['Pick something up: press Grab facing a piece, back your intake into one, or visit a loader.',b=>b.pin||b.cup],
-  ['Drive to a goal with a yellow mark and press Place.',(b,f)=>stacked()>f.n],
   ['Drive to a yellow bar on the wall and press Toggle.',(b,f)=>togs.join('')!==f.t],
   ['Tutorial done! Tap Menu to play a match.',()=>false]];
 let step=0,from=null,shown=false;
@@ -928,4 +935,315 @@ paused.onclick=e=>{
 };
 addEventListener('keydown',e=>{if(!home.hidden)e.stopImmediatePropagation()},true);
 
-</script></body></html>
+</script><script>
+// manual lift and sideways phone layout
+(()=>{
+let hold=0,man=true;
+try{man=localStorage.getItem('override-manual')!=='0'}catch(e){}
+const acts=$('acts');
+const btns=[[1,'Lift ▲'],[-1,'Lift ▼']].map(([d,t])=>{
+  const el=document.createElement('button');el.textContent=t;acts.append(el);
+  el.onpointerdown=e=>{e.preventDefault();el.setPointerCapture(e.pointerId);hold=d};
+  el.onpointerup=el.onpointercancel=el.onlostpointercapture=()=>hold=0;
+  return el});
+const row=document.createElement('p');
+row.innerHTML='<label><input type="checkbox" style="width:auto" id="s_man"> Manual lift (raise above a goal, then lower to score. Lift buttons, T and G keys, or controller triggers)</label>';
+$('settings').querySelector('summary').after(row);
+$('s_man').checked=man;
+const show=()=>btns.forEach(b=>b.hidden=!man||net==='guest');
+$('s_man').onchange=e=>{man=e.target.checked;hold=0;try{localStorage.setItem('override-manual',man?'1':'0')}catch(x){}show()};
+$('online').addEventListener('click',()=>setTimeout(show,900));
+show();
+const autoLift=lifting;
+lifting=(b,dt)=>{
+  if(!man||b!==bots[0]||net==='guest'||!manual(b))return autoLift(b,dt);
+  const gp=[...(navigator.getGamepads?navigator.getGamepads():[])].find(p=>p);
+  const dir=hold||(performance.now()<(window.wheelUntil||0)?window.wheelDir:0)||(keys.KeyT||gp?.buttons[padMap().up]?.pressed?1:0)-(keys.KeyG||gp?.buttons[padMap().down]?.pressed?1:0);
+  b.dip=Math.max(0,(b.dip||0)-dt);
+  const was=b.h;
+  b.h=Math.max(0,Math.min(1.6,b.h+dir*1.3*b.spd*dt));
+  const at=q=>Math.min(1.6,(q.q<0?.34:.18)+q.stack.filter(p=>!p.cup).length*.27-(needs(q)==='cup'?.17:.1));
+  // lower the lift onto a goal to score, like the real robot
+  if(dir<0){const q=goals.find(q=>dist(b,q.x,q.y)<b.reach+.13&&can(b,q)&&was>at(q)&&b.h<=at(q));if(q){b.h=at(q);b.job=null;placeOne(b);return}}
+  const gl=b.job;if(!gl)return;
+  b.job=null;
+  const t=at(gl);
+  if(Math.abs(t-b.h)<.12)placeOne(b);
+  else $('msg').textContent=t>b.h?'Raise the lift, then Place.':'Lower the lift, then Place.';
+};
+const css=document.createElement('style');
+css.textContent=`#acts button[hidden]{display:none}
+@media (orientation:landscape) and (pointer:coarse) and (max-height:600px){
+body:not(:has(#settings[open])) #stage{position:fixed;inset:0;z-index:5;background:var(--bg)}
+body:not(:has(#settings[open])) #c{height:100%;border-radius:0}
+body:not(:has(#settings[open])) #acts{display:flex;justify-content:flex-end;gap:6px;left:145px!important;right:calc(8px + env(safe-area-inset-right,0px))!important;bottom:8px}
+body:not(:has(#settings[open])) #stick{left:calc(8px + env(safe-area-inset-left,0px))!important;right:auto!important;bottom:8px}
+body:not(:has(#settings[open])) #acts button{flex:1;min-width:0;max-width:84px;padding:4px}
+body:not(:has(#settings[open])) #board{position:fixed;top:4px;left:50%;transform:translateX(-50%);z-index:6;font-size:22px}
+body:not(:has(#settings[open])) #toMenu{position:fixed;top:4px;left:calc(8px + env(safe-area-inset-left,0px));z-index:6}
+body:not(:has(#settings[open])) #go{position:fixed;top:4px;right:calc(8px + env(safe-area-inset-right,0px));z-index:6}
+body:not(:has(#settings[open])) #msg{position:fixed;top:44px;left:20%;right:20%;z-index:6;text-align:center;pointer-events:none;text-shadow:0 0 4px var(--bg)}
+body:not(:has(#settings[open])) #toMenu~div[style*="margin"]{position:fixed;z-index:7;top:40px;left:20%;right:20%;max-height:60%;overflow:auto}
+}`;
+document.head.append(css);
+})();
+</script>
+<script>
+// controller menus: D-pad or left stick moves, A selects, Back opens the menu
+(()=>{
+let was={},sel=null;
+const css=document.createElement('style');css.textContent='.padsel{outline:4px solid #f2c21b;outline-offset:2px}';document.head.append(css);
+const tick=()=>{
+  requestAnimationFrame(tick);
+  let p=null;try{p=[...navigator.getGamepads()].find(x=>x)}catch(e){}
+  if(!p||window.padWait){was={a:true};return}
+  const b=i=>!!p.buttons[i]?.pressed,x=p.axes[0]||0,y=p.axes[1]||0;
+  const now={up:b(12)||y<-.6,down:b(13)||y>.6,left:b(14)||x<-.6,right:b(15)||x>.6,a:b(0),back:b(8)};
+  const hit=k=>now[k]&&!was[k];
+  if(hit('back'))$('toMenu').click();
+  if(!home.hidden||!running){
+    const list=[...(home.hidden?document.querySelector('main'):home).querySelectorAll('button,select,summary,input[type=checkbox]')].filter(e=>e.offsetParent&&!e.disabled&&!e.closest('#touch'));
+    let i=list.indexOf(sel);
+    const move=hit('down')?1:hit('up')?-1:0,side=hit('right')?1:hit('left')?-1:0;
+    if(move||side&&sel?.tagName!=='SELECT'){
+      sel?.classList.remove('padsel');sel=list[i<0?0:(i+(move||side)+list.length)%list.length];
+      sel?.classList.add('padsel');sel?.scrollIntoView({block:'nearest'});
+    }else if(side&&i>=0){
+      sel.selectedIndex=(sel.selectedIndex+side+sel.length)%sel.length;sel.dispatchEvent(new Event('change',{bubbles:true}));
+    }
+    if(hit('a')&&i>=0)sel.click();
+  }else{sel?.classList.remove('padsel');sel=null}
+  was=now;
+};
+tick();
+})();
+</script>
+<script>
+// controller settings
+(()=>{
+const NAME=['A','B','X','Y','LB','RB','LT','RT','Back','Start','Left stick click','Right stick click','D-pad up','D-pad down','D-pad left','D-pad right','Home'];
+const box=document.createElement('div');$('s_reset').parentNode.before(box);
+let held=[];
+function draw(){
+  const m=padMap();
+  box.innerHTML='<p><b>Controller buttons</b> (tap one, then press a button)</p>'+Object.keys(PADS).map(k=>'<p>'+PADS[k][0]+': <button data-pb="'+k+'">'+(window.padWait===k?'Press a button… (tap to cancel)':NAME[m[k]]||'Button '+m[k])+'</button></p>').join('')
+    +'<p><label><input type="checkbox" style="width:auto" id="s_sticks"'+(S.sticks?' checked':'')+'> Swap left and right sticks</label></p>';
+}
+const pads=()=>{try{return [...navigator.getGamepads()].find(x=>x)}catch(e){}};
+function wait(){
+  if(!window.padWait)return;
+  const p=pads(),down=p?p.buttons.map(b=>b.pressed):[];
+  const i=down.findIndex((d,n)=>d&&!held[n]&&n!==8);
+  held=down;
+  if(i<0)return requestAnimationFrame(wait);
+  const m=padMap(),other=Object.keys(m).find(k=>m[k]===i);
+  if(other)m[other]=m[window.padWait];
+  m[window.padWait]=i;S.pad=m;save();
+  // wait for release so the new button does not fire at once
+  const done=()=>{if(pads()?.buttons[i]?.pressed)return requestAnimationFrame(done);window.padWait=null;draw()};done();
+}
+box.onclick=e=>{const k=e.target.dataset.pb;if(!k)return;
+  window.padWait=window.padWait===k?null:k;draw();
+  if(window.padWait){held=pads()?.buttons.map(b=>b.pressed)||[];requestAnimationFrame(wait)}};
+box.onchange=e=>{if(e.target.id==='s_sticks'){S.sticks=e.target.checked;save()}};
+$('s_reset').addEventListener('click',()=>{delete S.pad;delete S.sticks;window.padWait=null;save();draw()});
+draw();
+})();
+</script>
+<script>
+// pin and cup score together, plus mouse controls
+(()=>{
+const one=placeOne;
+placeOne=b=>{const ok=one(b);if(ok&&manual(b))one(b);return ok};
+const ACTS={grab:'Grab',place:'Place',flip:'Toggle',turn:'Flip pin',none:'Nothing'},DEF=['grab','flip','place'];
+const get=i=>S.mouse?.[i]??DEF[i];
+const box=document.createElement('div');$('s_reset').parentNode.before(box);
+const draw=()=>box.innerHTML='<p><b>Mouse</b> (click the field; scroll the wheel to move the lift)</p>'+[[0,'Left click'],[2,'Right click'],[1,'Middle click']].map(([i,n])=>'<p><label>'+n+' <select data-m="'+i+'">'+Object.entries(ACTS).map(([k,v])=>'<option value="'+k+'"'+(get(i)===k?' selected':'')+'>'+v+'</option>').join('')+'</select></label></p>').join('');
+box.onchange=e=>{const i=e.target.dataset.m;if(i===undefined)return;S.mouse={...S.mouse,[i]:e.target.value};save();e.target.blur()};
+$('s_reset').addEventListener('click',()=>{delete S.mouse;save();draw()});
+draw();
+$('c').addEventListener('pointerdown',e=>{if(e.pointerType!=='mouse')return;e.preventDefault();const a=get(e.button);if(a&&a!=='none')act(a)});
+$('c').addEventListener('wheel',e=>{if(!running||!e.deltaY)return;e.preventDefault();window.wheelDir=e.deltaY<0?1:-1;window.wheelUntil=performance.now()+160},{passive:false});
+})();
+</script>
+<script>
+// replays: record each match, watch it again or save it as a file
+(()=>{
+let rec=[],last=null,playing=null,done=false;
+const bar=document.createElement('div');bar.style.cssText='position:fixed;left:0;right:0;top:45%;z-index:25;display:flex;justify-content:center;gap:8px;pointer-events:none';
+document.body.append(bar);
+const show=list=>{bar.innerHTML='';list.forEach(([t,f])=>{const b=document.createElement('button');b.textContent=t;b.style.pointerEvents='auto';b.onclick=f;bar.append(b)})};
+function download(){
+  if(!last)return;
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify({game:'override-replay',frames:last})],{type:'application/json'}));
+  a.download='override-replay-'+new Date().toISOString().slice(0,16).replace(/[:T]/g,'-')+'.json';
+  document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),60000);
+}
+const offer=()=>show([['Watch replay',()=>watch(last)],['Download replay',download],['✕',()=>show([])]]);
+function stop(){playing=null;show([]);$('toMenu').click();$('again').click()}
+function watch(f){
+  if(!f||!f.length||net)return;
+  end.hidden=true;tut.hidden=true;free=false;running=started=false;home.hidden=true;rec=[];
+  playing={f,at:performance.now(),i:-1};show([]);
+  bar.style.top='18%';show([['Stop replay',stop]]);scrollTo(0,0);
+}
+function play(){
+  requestAnimationFrame(play);
+  if(!playing)return;
+  if(!home.hidden||net){playing=null;show([]);return}
+  const i=Math.min(playing.f.length-1,(performance.now()-playing.at)/100|0);
+  if(i!==playing.i){playing.i=i;try{unpack(JSON.parse(JSON.stringify(playing.f[i])))}catch(e){stop();return}}
+  running=false;time=Math.max(.01,time);
+}
+play();
+setInterval(()=>{
+  if(playing)return;
+  if(running&&!free){
+    const f=JSON.parse(JSON.stringify(pack()));
+    if(done||(rec.length&&f.t>rec[rec.length-1].t+1)){rec=[];done=false}
+    if(!rec.length){show([])}
+    if(rec.length<4000)rec.push(f);
+  }else if(!done&&rec.length>20&&time<=0){
+    done=true;rec.push(JSON.parse(JSON.stringify(pack())));last=rec;bar.style.top='45%';offer();
+  }
+  if(!home.hidden&&bar.firstChild)show([]);
+},100);
+const menu=home.firstElementChild;
+const w=document.createElement('button');w.textContent='Watch last replay';
+w.onclick=()=>last?watch(last):$('bests').textContent='Finish a match first, or open a saved replay.';
+const o=document.createElement('button');o.textContent='Open replay file';
+const file=document.createElement('input');file.type='file';file.accept='.json,application/json';file.hidden=true;
+o.onclick=()=>file.click();
+file.onchange=async()=>{
+  try{const d=JSON.parse(await file.files[0].text());if(d.game!=='override-replay'||!d.frames?.length)throw 0;last=d.frames;watch(last)}
+  catch(e){$('bests').textContent='That file isn’t a replay.'}
+  file.value='';
+};
+menu.querySelector('[data-go=best]').before(w,o,file);
+})();
+</script>
+<script>
+// write your own autonomous: simple commands or VEX-style C++
+(()=>{
+const read=(k,d)=>{try{return localStorage.getItem(k)??d}catch(e){return d}},write=(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}};
+let mode=read('override-auto-mode','simple'),use=read('override-auto-use','0')==='1',testing=false,gen=null,lastAuto=0,msg='';
+const code={simple:read('override-auto','forward 1\nwait 0.5'),vex:read('override-auto-vex','#include "vex.h"\nusing namespace vex;\n\nint main() {\n  for (int i = 0; i < 2; i++) {\n    Drivetrain.driveFor(forward, 12, inches);\n    Drivetrain.turnFor(right, 90, degrees);\n  }\n}')};
+const ROLES={left:'Left motors',right:'Right motors',lift:'Lift',claw:'Claw',intake:'Intake',wrist:'Wrist',toggle:'Toggle'};
+let names={left:'LeftMotor',right:'RightMotor',lift:'Lift',claw:'Claw',intake:'Intake',wrist:'Wrist',toggle:'Toggle'};
+try{Object.assign(names,JSON.parse(read('override-motors','{}')))}catch(e){}
+// robot state while a program runs
+let B,T,side={left:{},right:{}},lift,liftDir,vel,turnVel,head,n=0;
+const DEG=24/(Math.PI*4)*360; // motor degrees per field tile, 4 inch wheels
+const flip=d=>d==='reverse'||d==='left'?-1:1;
+function*until(test,max=8){const end=T+max;while(!test()&&T<end)yield}
+function*wait(t,u){const end=T+(u==='msec'?t/1000:t);while(T<end)yield}
+function*_tick(){if(++n%50===0)yield}
+const go=(s,dir,deg,v)=>Object.assign(side[s],{v:dir*v,left:deg});
+const done=s=>side[s].left<=0;
+function driveMotor(s){const m=side[s];return{
+  *spin(d,v){go(s,flip(d),Infinity,v?v/100:m.speed)},*stop(){go(s,1,0,0)},*setVelocity(v){m.speed=v/100},
+  *spinFor(d,a,u,w){go(s,flip(d)*Math.sign(a||1),Math.abs(a)*(u==='turns'?360:1),m.speed);if(w!==false)yield*until(()=>done(s))},
+  *position(u){return u==='turns'?m.pos/360:m.pos},*resetPosition(){m.pos=0}}}
+function*score(){if(place(B)){yield*until(()=>!B.job,4);B.job=null}}
+function mechanism(role){const act=a=>actions[a][0](B);return{
+  *setVelocity(){},*setStopping(){},
+  *open(){yield*score()},*close(){act('grab')},*set(on){if(on)act('grab');else yield*score()},
+  *spin(d){if(role==='lift')liftDir=flip(d);else if(role==='intake'){if(!intakeOn)toggleIntake()}else if(role==='claw'){if(d==='reverse')yield*score();else act('grab')}else act(role==='wrist'?'turn':'flip')},
+  *stop(){if(role==='lift')liftDir=0;else if(role==='intake'&&intakeOn)toggleIntake()},
+  *spinFor(d,a,u){if(role!=='lift'){yield*this.spin(d);return}yield*this.spinToPosition(B.h*450+flip(d)*a*(u==='turns'?360:1))},
+  *spinToPosition(a){liftDir=0;lift=Math.max(0,Math.min(1.6,a/450));yield*until(()=>Math.abs(B.h-lift)<.02,3)},
+  *position(){return B.h*450}}}
+const both=(l,r,deg,v)=>{go('left',l,deg,v);go('right',r,deg,v)};
+const Drivetrain={
+  *driveFor(d,a,u,w){const k=flip(d)*Math.sign(a||1);both(k,k,Math.abs(a)/(u==='mm'?609.6:24)*DEG,vel);if(w!==false)yield*until(()=>done('left')&&done('right'))},
+  *turnFor(d,a,u,w){const k=flip(d)*Math.sign(a||1);both(k,-k,Math.abs(a)*Math.PI/180*2.2*Math.sqrt(B.spd)/6*DEG,turnVel);if(w!==false)yield*until(()=>done('left')&&done('right'))},
+  *drive(d){const k=flip(d);both(k,k,Infinity,vel)},*turn(d){const k=flip(d);both(k,-k,Infinity,turnVel)},*stop(){both(1,1,0,0)},
+  *setDriveVelocity(v){vel=v/100},*setTurnVelocity(v){turnVel=v/100}};
+const deg=()=>(B.a-head)*180/Math.PI;
+const Inertial={*calibrate(){},*isCalibrating(){return false},*rotation(){return deg()},*heading(){return(deg()%360+360)%360},*resetRotation(){head=B.a},*resetHeading(){head=B.a}};
+function build(src){
+  let js=src.replace(/\/\*[\s\S]*?\*\//g,m=>m.replace(/[^\n]/g,'')).replace(/\/\/.*$/gm,'').replace(/^\s*(#|using |competition ).*$/gm,'')
+    .replace(/^\s*(motor|motor_group|inertial|drivetrain|smartdrive|controller|brain|digital_out|pneumatics|rotation)\b[^;]*;/gm,m=>m.replace(/[^\n]/g,''))
+    .replace(/\b(?:void|int|double|float|bool)\s+(\w+)\s*\(([^()]*)\)\s*\{/g,(m,f,a)=>'function* '+f+'('+a.replace(/\b(int|double|float|bool)\b/g,'')+'){')
+    .replace(/\b(const\s+)?(int|double|float|bool|auto)\s+(?=\w)/g,'let ')
+    .replace(/\b(fabs|abs|sqrt|pow|round)\s*\(/g,(m,f)=>'Math.'+(f==='fabs'?'abs':f)+'(')
+    .replace(/\b(Brain|Controller1?)(\.\w+)+\s*\([^;]*\);/g,'')
+    .replace(/\bvexcodeInit\s*\(\s*\)\s*;/g,'');
+  const fns=[...js.matchAll(/function\* (\w+)/g)].map(m=>m[1]).concat('wait');
+  // every command and function call becomes (yield* ...)
+  const call=new RegExp('(?<!function\\* )(?<![\\w.])(?!Math\\.)((?:[A-Za-z_]\\w*\\.\\w+)|(?:'+fns.join('|')+'))\\s*\\(','g');
+  let m,out='',at=0;const ends=[];
+  while((m=call.exec(js))){let d=1,i=call.lastIndex;while(d&&i<js.length){if(js[i]==='(')d++;else if(js[i]===')')d--;i++}ends.push([m.index,'(yield* '],[i,')'])}
+  ends.sort((a,b)=>a[0]-b[0]).forEach(([i,t])=>{out+=js.slice(at,i)+t;at=i});js=out+js.slice(at);
+  // loops must use braces; the tick stops an endless loop freezing the page
+  js=js.replace(/\b(for|while)\s*\(/g,'$&').replace(/\bdo\s*\{/g,'do{yield* _tick();');
+  let k=0,res='',loop=/\b(for|while)\s*\(/g;
+  while((m=loop.exec(js))){let d=1,i=loop.lastIndex;while(d&&i<js.length){if(js[i]==='(')d++;else if(js[i]===')')d--;i++}
+    const rest=js.slice(i),open=rest.match(/^\s*\{/);
+    if(open){res+=js.slice(k,i)+open[0]+'yield* _tick();';k=i+open[0].length}else if(!/^\s*;/.test(rest))throw Error('Put { } around your loops.')}
+  js=res+js.slice(k);
+  const words=['forward','reverse','left','right','degrees','turns','inches','mm','percent','seconds','msec','sec','brake','coast','hold','rpm'];
+  const env={Drivetrain,Inertial,wait,_tick};
+  words.forEach(w=>env[w]=w==='sec'?'seconds':w);
+  const used=new Set([...src.matchAll(/\b([A-Za-z_]\w*)\s*\./g)].map(x=>x[1]));
+  for(const role in ROLES)for(const name of names[role].split(',').map(x=>x.trim()).filter(x=>/^[A-Za-z_]\w*$/.test(x)))
+    if(used.has(name)&&!['Drivetrain','Inertial','Math'].includes(name))env[name]=role==='left'||role==='right'?driveMotor(role):mechanism(role);
+  return Function(...Object.keys(env),'"use strict";'+js+'\nreturn typeof autonomous==="function"?autonomous:typeof main==="function"?main:null').bind(null,...Object.values(env));
+}
+const SIMPLE={forward:v=>`Drivetrain.driveFor(forward,${v*24},inches)`,back:v=>`Drivetrain.driveFor(reverse,${v*24},inches)`,left:v=>`Drivetrain.turnFor(left,${v},degrees)`,right:v=>`Drivetrain.turnFor(right,${v},degrees)`,wait:v=>`wait(${v},seconds)`,grab:()=>'Claw.close()',place:()=>'Claw.open()',toggle:()=>'Toggle.spin(forward)',flip:()=>'Wrist.spin(forward)'};
+function program(){
+  if(mode==='vex'){const make=build(code.vex);if(!make())throw Error('Add int main() or void autonomous().');return make}
+  const lines=code.simple.split('\n').map((line,i)=>{const [c,v]=line.trim().toLowerCase().split(/\s+/);if(!c)return'';
+    if(!SIMPLE[c]||v!==undefined&&!(v>=0))throw Error('Check line '+(i+1)+'.');return SIMPLE[c](+(v??(c==='wait'?.5:c==='left'||c==='right'?90:1)))+';'});
+  const saved=names;names={...names,claw:'Claw',toggle:'Toggle',wrist:'Wrist'};
+  try{return build('void autonomous(){\n'+lines.join('\n')+'\n}')}finally{names=saved}
+}
+function begin(b){
+  B=b;T=0;n=0;head=b.a;lift=null;liftDir=0;vel=turnVel=.5;msg='';
+  side={left:{v:0,left:0,pos:0,speed:.5},right:{v:0,left:0,pos:0,speed:.5}};
+  try{gen=program()()()}catch(e){gen=null;msg=e.message}
+}
+const fail=e=>{gen=null;msg=e.message;$('msg').textContent='Code error: '+msg};
+function run(b,dt){
+  if(auto>lastAuto)begin(b);lastAuto=auto;B=b;T+=dt;
+  if(gen)try{if(gen.next().done)gen=null}catch(e){fail(e)}
+  const l=side.left,r=side.right,v=s=>s.left>0?Math.max(-1,Math.min(1,s.v))*Math.min(1,s.left/(Math.abs(s.v)*2.2*b.spd*dt*DEG||1)):0,a=v(l),c=v(r);
+  move(b,a,c,dt);
+  for(const [s,x] of [[l,a],[r,c]]){const d=x*2.2*b.spd*dt*DEG;s.pos+=d;s.left-=Math.abs(d);if(s.left<.5)s.left=0}
+}
+const bot=think;think=(b,dt)=>{if(b===bots[0]&&auto&&(testing||use))run(b,dt);else bot(b,dt)};
+const autoLift=lifting;
+lifting=(b,dt)=>{if(b===bots[0]&&auto&&(testing||use)&&!b.job&&(lift!==null||liftDir)){const s=1.3*b.spd*dt;
+  if(liftDir)b.h=Math.max(0,Math.min(1.6,b.h+liftDir*s));else b.h+=Math.max(-s,Math.min(s,lift-b.h));return}autoLift(b,dt)};
+const panel=document.createElement('div');panel.hidden=true;
+panel.style.cssText='position:fixed;inset:0;z-index:24;background:var(--bg);color:var(--ink);overflow:auto;padding:calc(env(safe-area-inset-top,0px) + 12px) 16px 24px';
+panel.innerHTML='<div style="max-width:560px;margin:auto"><h2>My autonomous (15 seconds)</h2><p><button data-mode="simple">Simple commands</button> <button data-mode="vex">VEX code</button></p><p id="a_help"></p><textarea id="a_code" rows="14" spellcheck="false" autocapitalize="off" autocorrect="off" autocomplete="off" wrap="off" style="width:100%;box-sizing:border-box;font:16px monospace"></textarea><p id="a_msg" role="status"></p><details id="a_motors"><summary>My motor names</summary><p>Type the names your code uses. Separate several with commas.</p></details><p><label><input type="checkbox" style="width:auto" id="a_use"> Use my code in 2v2 matches</label></p><p><button id="a_test">Run test</button> <button id="a_close">Close</button></p></div>';
+document.body.append(panel);
+const area=$('a_code');area.onkeydown=e=>e.stopPropagation();
+function show(){
+  area.value=code[mode];$('a_motors').hidden=mode!=='vex';$('a_msg').textContent='';
+  $('a_help').textContent=mode==='vex'?'VEXcode-style C++ with loops, ifs, variables and functions. Sensors: Inertial.rotation() and motor position().':'One per line: forward, back (tiles), left, right (degrees), wait (seconds), grab, place, toggle, flip.';
+  panel.querySelectorAll('[data-mode]').forEach(x=>x.style.background=x.dataset.mode===mode?'#f2c21b':'');
+}
+panel.querySelectorAll('[data-mode]').forEach(x=>x.onclick=()=>{mode=x.dataset.mode;write('override-auto-mode',mode);show()});
+area.oninput=()=>{code[mode]=area.value;write(mode==='vex'?'override-auto-vex':'override-auto',area.value);$('a_msg').textContent=''};
+for(const role in ROLES){const l=document.createElement('p');l.innerHTML='<label>'+ROLES[role]+' <input style="width:200px"></label>';const i=l.querySelector('input');i.value=names[role];i.onkeydown=e=>e.stopPropagation();i.oninput=()=>{names[role]=i.value;write('override-motors',JSON.stringify(names))};$('a_motors').append(l)}
+$('a_use').checked=use;$('a_use').onchange=e=>{use=e.target.checked;write('override-auto-use',use?'1':'0')};
+const check=()=>{try{program()();return true}catch(e){$('a_msg').textContent=e.message;return false}};
+$('a_close').onclick=()=>panel.hidden=true;
+$('a_test').onclick=()=>{
+  if(net||!check())return;
+  panel.hidden=true;home.hidden=true;$('mode').value='solo';$('mode').onchange();
+  free=true;testing=true;msg='';lastAuto=0;auto=15;started=running=true;$('msg').textContent='Testing your autonomous…';scrollTo(0,0);
+};
+setInterval(()=>{
+  if(!testing)return;
+  if(!home.hidden){testing=false;return}
+  if(!auto){testing=false;running=false;$('msg').textContent=msg?'Code error: '+msg:'Test finished: '+scores().r+' points. Open Menu to edit your code.'}
+},100);
+const open=document.createElement('button');open.textContent='Code autonomous';
+open.onclick=()=>{show();panel.hidden=false};
+home.firstElementChild.querySelector('[data-go=best]').before(open);
+})();
+</script>
+</body></html>
