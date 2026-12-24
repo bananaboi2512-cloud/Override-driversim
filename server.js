@@ -1,5 +1,6 @@
 const http=require('http'),fs=require('fs'),crypto=require('crypto'),{WebSocketServer}=require('ws');
-const {DISCORD_CLIENT_ID:ID,DISCORD_CLIENT_SECRET:SECRET,BASE_URL,PORT=3000}=process.env;
+const env=n=>(process.env[n]||'').trim().replace(/^["']+|["']+$/g,'').trim();
+const ID=env('DISCORD_CLIENT_ID'),SECRET=env('DISCORD_CLIENT_SECRET'),BASE_URL=env('BASE_URL'),PORT=process.env.PORT||3000;
 if(!ID||!SECRET||!BASE_URL){console.error('Set DISCORD_CLIENT_ID, DISCORD_CLIENT_SECRET and BASE_URL');process.exit(1)}
 const base=BASE_URL.replace(/\/$/,''),redirect=base+'/auth/discord/callback',secure=base.startsWith('https')?'; Secure':'';
 const sign=v=>crypto.createHmac('sha256',SECRET).update(v).digest('base64url');
@@ -24,9 +25,14 @@ const server=http.createServer(async(req,res)=>{
     if(url.pathname==='/auth/discord/callback'){
       const state=url.searchParams.get('state'),code=url.searchParams.get('code');
       if(!code||!state||state!==cookies(req).st){res.writeHead(400);return res.end('Login failed. Go back and try again.')}
-      const t=await(await fetch('https://discord.com/api/oauth2/token',{method:'POST',body:new URLSearchParams({client_id:ID,client_secret:SECRET,grant_type:'authorization_code',code,redirect_uri:redirect})})).json();
+      const tr=await fetch('https://discord.com/api/oauth2/token',{method:'POST',body:new URLSearchParams({client_id:ID,client_secret:SECRET,grant_type:'authorization_code',code,redirect_uri:redirect})});
+      const t=await tr.json().catch(()=>({}));
+      if(!t.access_token){
+        const why='Discord login failed. Status '+tr.status+': '+(t.error||t.message||'no reason given')+' '+(t.error_description||'');
+        console.error(why);res.writeHead(401,{'Content-Type':'text/plain; charset=utf-8'});return res.end(why);
+      }
       const me=await(await fetch('https://discord.com/api/users/@me',{headers:{Authorization:'Bearer '+t.access_token}})).json();
-      if(!me.id){res.writeHead(401);return res.end('Discord login failed.')}
+      if(!me.id){res.writeHead(401,{'Content-Type':'text/plain'});return res.end('Discord login failed.')}
       const data=Buffer.from(JSON.stringify({id:me.id,name:me.username,exp:Date.now()+6048e5})).toString('base64url');
       res.writeHead(302,{'Set-Cookie':cookie('s',data+'.'+sign(data),604800),Location:'/?room='+clean(state.split('.')[1])});
       return res.end();
