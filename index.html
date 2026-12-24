@@ -38,7 +38,8 @@ p{margin:6px 0;line-height:1.35}
 <button id="online">Play online</button>
 <button id="theme">Dark mode</button>
 <button id="intake">Intake: on</button>
-<select id="mode" aria-label="Mode"><option value="match">2v2 against bots</option><option value="solo">Solo practice, 60 s</option></select>
+<select id="mode" aria-label="Mode"><option value="match">2v2</option><option value="duel">1v1</option><option value="solo">Solo practice, 60 s</option></select>
+<select id="joiners" aria-label="Where friends play"><option value="foe">First friend: opponent</option><option value="mate">First friend: teammate</option></select>
 <select id="drive" aria-label="Drive style"><option value="arcade">Arcade drive</option><option value="tank">Tank drive</option></select>
 <select id="bot" aria-label="Robot"><option value="cascade">Cascade: 6 pins, intake</option><option value="six">Six-bar: 5 pins</option><option value="four">Four-bar: 4 pins, fast, intake</option><option value="dr4b">Double reverse four-bar: 6 pins</option></select>
 <select id="cam" aria-label="Camera"><option value="follow">Follow camera</option><option value="driver">Driver station</option><option value="audience">Audience view</option><option value="top">Overhead</option></select>
@@ -70,8 +71,9 @@ p{margin:6px 0;line-height:1.35}
 <p><b>Controller:</b> arcade uses left stick to drive, right stick to turn. Tank uses one stick per side. A grabs, B places, X flips a toggle, Y turns your pin over, Start begins or pauses, right bumper turns the intake on or off.</p>
 <p><b>Grabbing:</b> get close and point your claw or intake straight at a piece. Bumping a standing piece any other way knocks it over, and after that only the intake can pick it up.</p>
 <p><b>Intakes:</b> the Cascade and Four-bar have an intake on the back. With it on, back into a pin on the floor, then a cup on the floor. It can’t take a pin that’s sitting in a cup, or the cup under it. Each one rides up into the claw. Every robot also has a claw on the front, worked with Grab.</p>
+<p><b>Stacking:</b> face the goal squarely and pull in close. Your robot slows near a goal to help you aim. The Lift button switches between auto and manual.</p>
 <p><b>Target marks:</b> yellow means Place will work on that goal, white means Grab will pick up that piece, red means you can flip that toggle.</p>
-<p><b>Online:</b> share this page, then one person presses Play online to host and friends press it to join. The host starts the match.</p>
+<p><b>Online:</b> share this page, then one person picks Online 1v1 or Online 2v2 to host and friends do the same to join. The host starts the match, and bots fill any empty spots.</p>
 <p><b>Scoring:</b> alliance pin half 5, owned yellow half 10, robot in midfield 8. Stacks go pin, cup, pin. Own a side’s toggle to own the yellow in its two goals. This is an unofficial, simplified fan sim.</p>
 </main>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
@@ -105,7 +107,8 @@ function reset(){
   bots=[mk(.35,3.5,0,'r',true)];
   const ty=$('bot').value,[spd,reach,mass]=TYPES[ty];Object.assign(bots[0],{type:ty,spd,reach,mass});
   // every robot starts holding one preload pin, like a real match
-  if(!solo)bots.push(mk(2.5,5.65,-1.57,'r'),mk(5.65,2.5,3.14,'b'),mk(3.5,.35,1.57,'b'));
+  if($('mode').value==='duel')bots.push(mk(5.65,2.5,3.14,'b'));
+  else if(!solo)bots.push(mk(2.5,5.65,-1.57,'r'),mk(5.65,2.5,3.14,'b'),mk(3.5,.35,1.57,'b'));
   bots.slice(1).forEach((q,i)=>{q.type=['cascade','four','six'][i];[q.spd,q.reach,q.mass]=TYPES[q.type]});
   if(net==='host')seatRobots();
   syncIntake();
@@ -139,8 +142,17 @@ function autoLoad(b,dt){
   if(!b.cup&&L.cup){b.cup=true;b.cupDown=L.down;L.cup=false}
   b.ld=0;b.dip=.25;
 }
+// stacking needs the claw square to the goal and in close
+function offBy(b,q){
+  const e=Math.atan2(q.y-b.y,q.x-b.x)-b.a,a=Math.atan2(Math.sin(e),Math.cos(e));
+  return Math.abs(a)>.14?(a>0?'turn right':'turn left'):dist(b,q.x,q.y)>.57?'move closer':'';
+}
 function place(b){
-  if(!b.job)b.job=goals.find(q=>dist(b,q.x,q.y)<b.reach+.13&&can(b,q));
+  if(!b.job){
+    const gl=goals.find(q=>dist(b,q.x,q.y)<b.reach+.13&&can(b,q));
+    if(gl&&manual(b)&&offBy(b,gl)){if(b===bots[0])$('msg').textContent='Missed: '+offBy(b,gl)+'.';return true}
+    b.job=gl;
+  }
   return !!b.job;
 }
 // raise at motor speed, release at the top, then come back down
@@ -151,7 +163,7 @@ function lifting(b,dt){
   const v=1.3*b.spd*dt;b.h+=Math.max(-v,Math.min(v,t-b.h));
   if(!gl)return;
   if(dist(b,gl.x,gl.y)>b.reach+.25)b.job=null;
-  else if(Math.abs(t-b.h)<.02){placeOne(b);if(!can(b,gl))b.job=null}
+  else if(Math.abs(t-b.h)<.02){if(!placeOne(b)||!can(b,gl))b.job=null}
 }
 // when you drive, the claw has to be close and pointed at the piece
 const manual=b=>b.me&&!auto;
@@ -206,6 +218,7 @@ function grabOne(b){
 function placeOne(b){
   const gl=goals.find(q=>dist(b,q.x,q.y)<b.reach+.13&&can(b,q));
   if(!gl)return false;
+  if(manual(b)&&offBy(b,gl)){if(b===bots[0])$('msg').textContent='Missed: '+offBy(b,gl)+'.';return false}
   const t=top_(gl);
   if(needs(gl)==='cup'){gl.stack.push({cup:true,down:b.cupDown??(t.c[1]===other(b.t))});b.cup=false;b.cupDown=undefined}
   else{
@@ -320,7 +333,7 @@ addEventListener('keydown',e=>{
   const k=bound(e.code);if(!k)return;keys[k]=true;
   if(k==='Space'||k.startsWith('Arrow'))e.preventDefault();
   if(e.repeat)return;
-  if(k==='Space')act('grab');if(k==='KeyE')act('place');if(k==='KeyQ')act('flip');if(k==='KeyF')act('turn');if(k==='KeyP')start();if(k==='KeyI')toggleIntake();if(k==='KeyR')$('again').click();
+  if(k==='Space')act('grab');if(k==='KeyE')act('place');if(k==='KeyQ')act('flip');if(k==='KeyF')act('turn');if(k==='KeyP')start();if(k==='KeyI')toggleIntake();if(k==='KeyL')$('lift')?.click();if(k==='KeyR')$('again').click();
 });
 addEventListener('keyup',e=>keys[bound(e.code)]=false);
 addEventListener('blur',()=>keys={});
@@ -343,7 +356,8 @@ function input(dt){
     const f=k('KeyW')+k('ArrowUp')-k('KeyS')-k('ArrowDown')-ax(1)-joy.y,t=k('KeyD')+k('ArrowRight')-k('KeyA')-k('ArrowLeft')+ax(2)+joy.x;
     l=f+t*.8*S.turn/100;r=f-t*.8*S.turn/100;
   }
-  const c=v=>Math.max(-1,Math.min(1,v));
+  const me=bots[mine],slow=goals.some(q=>dist(me,q.x,q.y)<.95&&can(me,q))?.45:1; // fine control for lining up
+  const c=v=>Math.max(-1,Math.min(1,v))*slow;
   if(net==='guest')room.presence({d:[+c(l).toFixed(2),+c(r).toFixed(2)],ty:$('bot').value,off:!intakeOn});else move(bots[0],c(l),c(r),dt);
 }
 const R=new THREE.WebGLRenderer({canvas:$('c'),antialias:true});
@@ -497,7 +511,7 @@ const ring=new THREE.Group(),tape=new THREE.MeshStandardMaterial({roughness:.6,s
 scene.add(ring);
 function aim(){
   const b=bots[mine],on=running&&!auto;
-  const gl=on&&goals.find(q=>dist(b,q.x,q.y)<b.reach+.13&&can(b,q));
+  const gl=on&&goals.find(q=>dist(b,q.x,q.y)<b.reach+.13&&can(b,q)&&!offBy(b,q));
   let it=null,d=Infinity;
   if(on)items.forEach(i=>{const n=dist(b,i.x,i.y);if(inReach(b,i)&&n<d&&(i.c?!b.pin:!b.cup)){d=n;it=i}});
   const tg=on&&TOG.find(p=>dist(b,...p)<.65);
@@ -608,6 +622,7 @@ function loop(now){
 $('go').onclick=start;
 $('mode').onchange=()=>{running=started=false;reset();$('go').textContent='Start match';$('msg').textContent='Field reset. Press Start match.'};
 $('bot').onchange=$('mode').onchange;
+$('joiners').onchange=()=>{seats={};$('mode').onchange()};
 $('again').onclick=()=>{$('mode').onchange();$('again').blur()};
 showBest();
 // dark mode: follows the device until you press the button
@@ -622,7 +637,7 @@ sys.addEventListener('change',paint);paint();
 let room=null,net='',mine=0,seats={},seen={},taps=[0,0,0,0],sent=0,joinedAt=0;
 const NAMES=['grab','place','flip','turn'],own=(o,k)=>Object.prototype.hasOwnProperty.call(o,k);
 const str=p=>p?p.join(''):0,arr=s=>s?[s[0],s[1]]:null,pct=v=>Math.round(v*100);
-function pack(){return{t:+time.toFixed(1),a:+auto.toFixed(1),r:+running,bo:bonus,seats,
+function pack(){return{md:$('mode').value,t:+time.toFixed(1),a:+auto.toFixed(1),r:+running,bo:bonus,seats,
   b:bots.map(b=>[pct(b.x),pct(b.y),pct(b.a),pct(b.h),b.type,str(b.pin),+b.cup,b.cupDown??null,b.anim?[pct(b.anim.t),str(b.anim.c),+b.anim.down]:0]),
   i:items.map(i=>[pct(i.x),pct(i.y),str(i.c),(i.on?1:0)+(i.clear?2:0)+(i.down?4:0),...(i.down?[pct(i.fx),pct(i.fy)]:i.dx!==undefined?[i.dx,i.dy]:[])]),
   g:goals.map(q=>q.stack.map(p=>p.cup?+!!p.down:p.c.join(''))),tg:togs.join(''),
@@ -643,8 +658,8 @@ function unpack(s){
 const others=k=>room.peers().filter(p=>!p.sameTab&&p.presence[k]);
 function seatUp(){
   const here=others('j');
-  Object.keys(seats).forEach(k=>{if(!here.some(p=>p.peer===k))delete seats[k]});
-  here.forEach(p=>{if(seats[p.peer]===undefined){const n=[2,1,3].find(n=>!Object.values(seats).includes(n));if(n)seats[p.peer]=n}});
+  Object.keys(seats).forEach(k=>{if(!here.some(p=>p.peer===k)||seats[k]>=bots.length)delete seats[k]});
+  here.forEach(p=>{if(seats[p.peer]===undefined){const order=$('mode').value==='duel'?[1]:$('joiners').value==='mate'?[1,2,3]:[2,1,3],n=order.find(n=>n<bots.length&&!Object.values(seats).includes(n));if(n)seats[p.peer]=n}});
   bots.forEach((b,n)=>b.me=n===0||Object.values(seats).includes(n));
   return here;
 }
@@ -655,7 +670,7 @@ function seatRobots(){
 }
 function netUI(text){
   $('online').textContent=net?'Leave online':'Play online';$('net').textContent=text;
-  $('mode').disabled=!!net;$('go').disabled=$('again').disabled=net==='guest';
+  $('mode').disabled=$('joiners').disabled=net==='guest';$('go').disabled=$('again').disabled=net==='guest';
 }
 function leave(text){
   net='';mine=0;seats={};seen={};room.presence({h:null,j:null,s:null,d:null,n:null});
@@ -667,7 +682,7 @@ $('online').onclick=()=>{
   if(!room){goOnline();return}
   if(net){leave('You left online mode.');return}
   if(others('h').length){join();return}
-  net='host';$('mode').value='match';$('mode').onchange();netUI('Hosting. Waiting for drivers.');
+  net='host';if($('mode').value!=='duel')$('mode').value='match';$('mode').onchange();netUI('Hosting. Waiting for drivers.');
 };
 function netTick(){
   if(!net)return;
@@ -686,6 +701,7 @@ function netTick(){
     if(!host){if(Date.now()-joinedAt>4000)leave('The host left.');return}
     const s=host.presence.s;if(!s)return;
     const me=room.peers().find(p=>p.sameTab)?.peer,n=s.seats?.[me]??-1;
+    if((s.md==='match'||s.md==='duel')&&$('mode').value!==s.md){$('mode').value=s.md;mine=0;reset();owner=null}
     try{unpack(s)}catch(e){return}
     const slot=n>0&&n<4?n:0;if(slot!==mine){mine=slot;owner=null}
     bots.forEach((b,i)=>b.me=i===0||Object.values(s.seats).includes(i));
@@ -699,9 +715,21 @@ function netDrive(dt){
   others('j').forEach(p=>{const b=bots[seats[p.peer]],d=p.presence.d;if(!b||!Array.isArray(d))return;
     const c=v=>Math.max(-1,Math.min(1,+v||0));move(b,c(d[0]),c(d[1]),dt)});
 }
+let roomCode='',claudeRoom=null;
+async function joinClaude(code){
+  const lobby=await window.claude.use('room');
+  if(!lobby){netUI('Online play isn’t available here. Sign in and open the shared link.');return}
+  const r=code==='main'?lobby:await lobby.join(code);
+  claudeRoom=r;
+  room={peers:()=>r.peers().filter(p=>p.kind!=='agent').map(p=>({peer:p.peer,name:p.isMe?'You':'Driver',sameTab:p.sameTab,presence:p.presence})),
+    presence:p=>r.presence(p)};
+  const send=room.presence;room.presence=p=>{const done=send(p);done.catch(()=>{});return done};
+  setTimeout(()=>{if(!net&&room)$('online').click()},1500); // give the others time to appear
+}
 function goOnline(){
   netUI('Connecting…');
-  const code=new URLSearchParams(location.search).get('room')||'main';
+  const code=roomCode||new URLSearchParams(location.search).get('room')||'main';
+  if(window.claude?.use){joinClaude(code).catch(()=>netUI('Couldn’t connect. Try Play online again.'));return}
   fetch('/me').then(r=>{
     if(r.status===404){netUI('Online play isn’t available on this site. It needs a game server.');return}
     if(!r.ok){location.href='/login?room='+encodeURIComponent(code);return}
@@ -721,7 +749,7 @@ function goOnline(){
 var DEF={bot:100,vol:50,turn:100,size:100,dead:12,swap:false,low:false,keys:{},drive:'',cam:''};
 var S={...DEF,keys:{}};
 try{Object.assign(S,JSON.parse(localStorage.getItem('override-settings'))||{})}catch(e){}
-var BINDS={KeyW:'Forward (left side in tank)',KeyS:'Back (left side in tank)',KeyA:'Turn left',KeyD:'Turn right',ArrowUp:'Forward (right side in tank)',ArrowDown:'Back (right side in tank)',ArrowLeft:'Turn left (second key)',ArrowRight:'Turn right (second key)',Space:'Grab',KeyE:'Place',KeyQ:'Toggle',KeyF:'Flip pin',KeyI:'Intake',KeyT:'Lift up',KeyG:'Lift down',KeyP:'Start match',KeyR:'Reset'};
+var BINDS={KeyW:'Forward (left side in tank)',KeyS:'Back (left side in tank)',KeyA:'Turn left',KeyD:'Turn right',ArrowUp:'Forward (right side in tank)',ArrowDown:'Back (right side in tank)',ArrowLeft:'Turn left (second key)',ArrowRight:'Turn right (second key)',Space:'Grab',KeyE:'Place',KeyQ:'Toggle',KeyF:'Flip pin',KeyI:'Intake',KeyT:'Lift up',KeyG:'Lift down',KeyL:'Lift auto / manual',KeyP:'Start match',KeyR:'Reset'};
 var waiting=null;
 function keyFor(a){return S.keys[a]||a}
 function bound(code){return Object.keys(BINDS).find(a=>keyFor(a)===code)}
@@ -757,7 +785,7 @@ const css=document.createElement('style');
 css.textContent='#home{position:fixed;inset:0;z-index:20;background:var(--bg);color:var(--ink);overflow:auto;padding:calc(env(safe-area-inset-top,0px) + 24px) 20px 24px}#home[hidden]{display:none}#home>div:first-child{max-width:420px;margin:auto;display:grid;gap:12px;text-align:center}#home button{padding:16px;font-weight:700}#toMenu{margin:0 0 8px}';
 document.head.append(css);
 const home=document.createElement('nav');home.id='home';
-home.innerHTML='<div><h1>Override Driver Sim</h1><button data-go="match">Single player</button><button data-go="online">Multiplayer</button><button data-go="solo">Skills (60 seconds)</button><button data-go="best">Best scores</button><button data-go="settings">Settings</button><button data-go="tutorial">Tutorial</button><button data-go="help">How to play</button><button data-go="skins">Skin boxes</button><button data-go="daily">Daily challenges</button><button data-go="stats">My stats</button><input id="code" placeholder="Room code" maxlength="24" style="width:100%"><button data-go="room">Join private room</button><p id="bests"></p></div>';
+home.innerHTML='<div><h1>Override Driver Sim</h1><button data-go="duel">1v1 against a bot</button><button data-go="match">2v2 against bots</button><button data-go="online1">Online 1v1</button><button data-go="online">Online 2v2</button><button data-go="solo">Skills (60 seconds)</button><button data-go="best">Best scores</button><button data-go="settings">Settings</button><button data-go="tutorial">Tutorial</button><button data-go="help">How to play</button><button data-go="skins">Skin boxes</button><button data-go="daily">Daily challenges</button><button data-go="stats">My stats</button><input id="code" placeholder="Room code" maxlength="24" style="width:100%"><button data-go="room">Join private room</button><p id="bests"></p></div>';
 document.body.append(home);
 // instructions live on the menu, not under the field
 const help=document.createElement('div');help.hidden=true;help.style.cssText='text-align:left;margin-top:12px';
@@ -773,11 +801,13 @@ home.onclick=e=>{
   if(go==='help'){help.hidden=!help.hidden;if(!help.hidden)help.scrollIntoView();return}
   if(go==='best'){
     $('bests').innerHTML=[...$('bot').options].map(o=>{let v=0;try{v=+localStorage.getItem('override-best-'+o.value)||0}catch(x){}return o.text.split(':')[0]+': '+(v||'no score yet')}).join('<br>');return}
-  if(go==='room'){const c=$('code').value.replace(/[^\w-]/g,'');if(c)location.search='?room='+c;return}
+  if(go==='room'){const c=$('code').value.toLowerCase().replace(/[^a-z0-9_-]/g,'').replace(/^[_-]+/,'').slice(0,40);if(!c)return;
+    if(!window.claude?.use){location.search='?room='+c;return}
+    if(claudeRoom?.leave)claudeRoom.leave();room=claudeRoom=null;roomCode=c;home.hidden=true;$('online').click();return}
   home.hidden=true;free=false;tut.hidden=true;
   if(go==='tutorial'){$('mode').value='solo';$('mode').onchange();free=true;start();step=0;from=null;tut.hidden=false;scrollTo(0,0)}
-  if(go==='match'||go==='solo'){$('mode').value=go;$('mode').onchange()}
-  if(go==='online')$('online').click();
+  if(go==='match'||go==='duel'||go==='solo'){$('mode').value=go;$('mode').onchange()}
+  if(go==='online'||go==='online1'){$('mode').value=go==='online1'?'duel':'match';$('mode').onchange();$('online').click()}
   if(go==='settings'){$('mode').value='solo';$('mode').onchange();free=true;start();$('settings').open=true;$('msg').textContent='Test drive: no timer or score. Scroll down to change settings.';scrollTo(0,0)}
 };
 // skin boxes: coins come from finishing matches, never from money
@@ -967,8 +997,12 @@ const row=document.createElement('p');
 row.innerHTML='<label><input type="checkbox" style="width:auto" id="s_man"> Manual lift (raise above a goal, then lower to score. Lift buttons, T and G keys, or controller triggers)</label>';
 $('settings').querySelector('summary').after(row);
 $('s_man').checked=man;
-const show=()=>btns.forEach(b=>b.hidden=!man||net==='guest');
-$('s_man').onchange=e=>{man=e.target.checked;hold=0;try{localStorage.setItem('override-manual',man?'1':'0')}catch(x){}show()};
+const swaps=[$('go'),acts].map((at,i)=>{const el=document.createElement('button');i?at.prepend(el):at.after(el);return el});
+swaps[0].id='lift';
+const show=()=>{btns.forEach(b=>b.hidden=!man||net==='guest');swaps.forEach(el=>{el.textContent='Lift: '+(man?'Manual':'Auto');el.hidden=net==='guest'});$('s_man').checked=man};
+const set=v=>{man=v;hold=0;bots[0].job=null;try{localStorage.setItem('override-manual',man?'1':'0')}catch(x){}show()};
+$('s_man').onchange=e=>set(e.target.checked);
+swaps.forEach(el=>el.onclick=()=>{el.blur();set(!man)});
 $('online').addEventListener('click',()=>setTimeout(show,900));
 show();
 const autoLift=lifting;
@@ -1216,8 +1250,14 @@ function build(src){
 const SIMPLE={forward:v=>`Drivetrain.driveFor(forward,${v*24},inches)`,back:v=>`Drivetrain.driveFor(reverse,${v*24},inches)`,left:v=>`Drivetrain.turnFor(left,${v},degrees)`,right:v=>`Drivetrain.turnFor(right,${v},degrees)`,wait:v=>`wait(${v},seconds)`,grab:()=>'Claw.close()',place:()=>'Claw.open()',toggle:()=>'Toggle.spin(forward)',flip:()=>'Wrist.spin(forward)'};
 function program(k){
   if(mode[k]==='vex'){const make=build(code[k].vex);if(!make())throw Error('Add int main() or void autonomous().');return make}
-  const lines=code[k].simple.split('\n').map((line,i)=>{const [c,v]=line.trim().toLowerCase().split(/\s+/);if(!c)return'';
-    if(!SIMPLE[c]||v!==undefined&&!(v>=0))throw Error('Check line '+(i+1)+'.');return SIMPLE[c](+(v??(c==='wait'?.5:c==='left'||c==='right'?90:1)))+';'});
+  const lines=code[k].simple.split('\n').map((line,i)=>{
+    const text=line.trim().toLowerCase(),paren=text.startsWith('('),p=text.replace(/[(),%]/g,' ').split(/\s+/).filter(Boolean);
+    if(!p.length)return'';
+    // (direction, speed percent, amount) or the short form: direction amount
+    const c=p[0],speed=paren?p[1]:undefined,v=paren?p[2]:p[1],turn=c==='left'||c==='right',drives=turn||c==='forward'||c==='back';
+    if(!SIMPLE[c]||p.length>(paren?3:2)||v!==undefined&&!(v>=0)||speed!==undefined&&!(drives&&speed>=1&&speed<=100))throw Error('Check line '+(i+1)+'.');
+    const cmd=SIMPLE[c](+(v??(c==='wait'?.5:turn?90:1)))+';',set='Drivetrain.'+(turn?'setTurnVelocity':'setDriveVelocity');
+    return speed===undefined?cmd:set+'('+speed+');'+cmd+set+'(50);'});
   const saved=names;names={...names,claw:'Claw',toggle:'Toggle',wrist:'Wrist'};
   try{return build('void autonomous(){\n'+lines.join('\n')+'\n}')}finally{names=saved}
 }
@@ -1251,7 +1291,7 @@ function show(){
   const m=mode[edit];area.value=code[edit][m];$('a_motors').hidden=m!=='vex';$('a_use').checked=use[edit];
   $('a_uselabel').textContent=edit==='match'?'Use this code in single player and multiplayer matches I host':'Use this code when I play Skills';
   panel.querySelectorAll('[data-kind]').forEach(x=>x.style.background=x.dataset.kind===edit?'#f2c21b':'');$('a_msg').textContent='';
-  $('a_help').textContent=m==='vex'?'VEXcode-style C++ with loops, ifs, variables and functions. Sensors: Inertial.rotation() and motor position().':'One per line: forward, back (tiles), left, right (degrees), wait (seconds), grab, place, toggle, flip.';
+  $('a_help').textContent=m==='vex'?'VEXcode-style C++ with loops, ifs, variables and functions. Sensors: Inertial.rotation() and motor position().':'One per line: forward, back (tiles), left, right (degrees), wait (seconds), grab, place, toggle, flip. To set speed, write (direction, speed percent, amount), like (forward, 80, 2) or (left, 30, 90). Speed is 1 to 100; without it, 50.';
   panel.querySelectorAll('[data-mode]').forEach(x=>x.style.background=x.dataset.mode===m?'#f2c21b':'');
 }
 panel.querySelectorAll('[data-mode]').forEach(x=>x.onclick=()=>{mode[edit]=x.dataset.mode;write('override-auto-mode'+KINDS[edit],mode[edit]);show()});
