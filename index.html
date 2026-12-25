@@ -2,6 +2,7 @@
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Override Driver Sim</title>
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <meta name="claude:search" content="A 3D driving game based on the VEX V5 Override robotics game, unofficial fan practice sim. Drive a robot with touch, keyboard or game controller, stack pins and cups on goals, flip toggles and finish in the midfield against bots, or play online with friends.">
 <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;700&display=swap" rel="stylesheet">
 <style>
@@ -522,6 +523,8 @@ function aim(){
   [['place',gl],['grab',it],['flip',tg]].forEach(([a,v])=>document.querySelector(`[data-a=${a}]`).classList.toggle('hot',!!v));
 }
 const eye=V(-5,3,0),look=V(0,0,0);
+$('c').addEventListener('webglcontextlost',e=>{e.preventDefault();$('msg').textContent='3D graphics stopped. Close and reopen the game.'});
+$('c').addEventListener('webglcontextrestored',()=>$('msg').textContent='3D graphics are back.');
 // the piece on its way from the floor, up the ramp and over into the claw
 function ride(r,b){
   const a=b.anim;
@@ -546,6 +549,9 @@ function draw(){
     r.wheels.forEach(([w])=>w.rotation.y-=moved*10);
     r.position.set(b.x-3,0,b.y-3);r.rotation.y=-b.a;ride(r,b);if(running&&(!b.me||auto||intakeOn))r.rollers.forEach(g=>g.rotation.z+=.35);r.update(b.h,!!(b.pin||b.cup))});
   const w=$('c').clientWidth,h=$('c').clientHeight,sz=R.getSize(new THREE.Vector2());
+  if(!w||!h)return;
+  if(!isFinite(eye.x+eye.y+eye.z))eye.set(-5,3,0);
+  if(!isFinite(look.x+look.y+look.z))look.set(0,0,0);
   if(sz.x!==w||sz.y!==h){R.setSize(w,h,false);cam.aspect=w/h;cam.updateProjectionMatrix()}
   const m=bots[mine],x=m.x-3,z=m.y-3,dx=Math.cos(m.a),dz=Math.sin(m.a),v=$('cam').value;
   const far=Math.max(1,1.1/cam.aspect);
@@ -594,6 +600,10 @@ $('stage').oncontextmenu=e=>e.preventDefault();
 $('intakeT').onpointerdown=e=>{e.preventDefault();toggleIntake()};
 $('intake').onclick=()=>{toggleIntake();$('intake').blur()};
 function loop(now){
+  requestAnimationFrame(loop);
+  try{frame(now)}catch(e){$('msg').textContent='Game error: '+e.message;console.error(e)}
+}
+function frame(now){
   const dt=Math.min(.05,(now-last)/1000||0);last=now;
   netTick();
   if(bots[mine]&&net!=='guest')bots[mine].off=!intakeOn;
@@ -617,7 +627,7 @@ function loop(now){
   $('loads').textContent='Your match loads left: '+pool[bots[mine].t].pins.length+' pins, '+pool[bots[mine].t].cup+' cups'+(INTAKE[bots[mine].type]?'. Intake: '+(!intakeOn?'off':!bots[mine].pin?'back into a pin':!bots[mine].cup?'back into a cup':'full, go score'):'');
   $('r').textContent=s.r;$('b').textContent=s.b;$('t').textContent=(t/60|0)+':'+String(t%60).padStart(2,'0');
   if(free){$('r').textContent=$('b').textContent='–';$('t').textContent='TEST'}
-  draw();requestAnimationFrame(loop);
+  draw();
 }
 $('go').onclick=start;
 $('mode').onchange=()=>{running=started=false;reset();$('go').textContent='Start match';$('msg').textContent='Field reset. Press Start match.'};
@@ -1027,7 +1037,7 @@ css.textContent=`#acts button[hidden]{display:none}
 @media (orientation:landscape) and (pointer:coarse) and (max-height:600px){
 body:not(:has(#settings[open])) #stage{position:fixed;inset:0;z-index:5;background:var(--bg)}
 body:not(:has(#settings[open])) #c{height:100%;border-radius:0}
-body:not(:has(#settings[open])) #acts{display:flex;justify-content:flex-end;gap:6px;left:145px!important;right:calc(8px + env(safe-area-inset-right,0px))!important;bottom:8px}
+body:not(:has(#settings[open])) #acts{display:flex;justify-content:flex-end;gap:6px;left:calc(145px + env(safe-area-inset-left,0px))!important;right:calc(8px + env(safe-area-inset-right,0px))!important;bottom:8px}
 body:not(:has(#settings[open])) #stick{left:calc(8px + env(safe-area-inset-left,0px))!important;right:auto!important;bottom:8px}
 body:not(:has(#settings[open])) #acts button{flex:1;min-width:0;max-width:84px;padding:4px}
 body:not(:has(#settings[open])) #board{position:fixed;top:4px;left:50%;transform:translateX(-50%);z-index:6;font-size:22px}
