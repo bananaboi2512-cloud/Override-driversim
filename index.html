@@ -2,9 +2,8 @@
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Override Driver Sim</title>
-<link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <meta name="claude:search" content="A 3D driving game based on the VEX V5 Override robotics game, unofficial fan practice sim. Drive a robot with touch, keyboard or game controller, stack pins and cups on goals, flip toggles and finish in the midfield against bots, or play online with friends.">
-<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;700&family=Orbitron:wght@700;900&family=Chakra+Petch:wght@500;700&display=swap" rel="stylesheet">
 <style>
 :root{color-scheme:light;--bg:#e6e9ec;--ink:#17202a;--panel:#fff;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
 @media(prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--bg:#171b20;--ink:#eef1f4;--panel:#262d35}}
@@ -39,7 +38,7 @@ p{margin:6px 0;line-height:1.35}
 <button id="online">Play online</button>
 <button id="theme">Dark mode</button>
 <button id="intake">Intake: on</button>
-<select id="mode" aria-label="Mode"><option value="match">2v2</option><option value="duel">1v1</option><option value="solo">Solo practice, 60 s</option></select>
+<select id="mode" aria-label="Mode"><option value="match">2v2</option><option value="duel">1v1</option><option value="solo">Solo practice, 60 s</option><option value="alone">Full match, just you</option></select>
 <select id="joiners" aria-label="Where friends play"><option value="foe">First friend: opponent</option><option value="mate">First friend: teammate</option></select>
 <select id="drive" aria-label="Drive style"><option value="arcade">Arcade drive</option><option value="tank">Tank drive</option></select>
 <select id="bot" aria-label="Robot"><option value="cascade">Cascade: 6 pins, intake</option><option value="six">Six-bar: 5 pins</option><option value="four">Four-bar: 4 pins, fast, intake</option><option value="dr4b">Double reverse four-bar: 6 pins</option></select>
@@ -66,7 +65,7 @@ p{margin:6px 0;line-height:1.35}
 <p id="net" role="status"></p>
 <p id="msg" role="status">You are the red robot with the white outline.</p>
 <p id="loads"></p>
-<p><b>Match loads:</b> drive up to one of your loaders and a pin and cup load onto your robot.</p>
+<p><b>Match loads:</b> drive up to one of your loaders and press Grab to take its pin and cup.</p>
 <p><b>Phone:</b> drag the left stick to drive and turn, and tap the buttons on the right.</p>
 <p><b>Keyboard:</b> arcade uses WASD or arrows. Tank uses W/S for the left side and ↑/↓ for the right. Space grabs, E places, Q flips a toggle, F turns your pin over, P pauses, R resets, I turns the intake on or off.</p>
 <p><b>Controller:</b> arcade uses left stick to drive, right stick to turn. Tank uses one stick per side. A grabs, B places, X flips a toggle, Y turns your pin over, Start begins or pauses, right bumper turns the intake on or off.</p>
@@ -86,10 +85,17 @@ let bots,items,goals,togs,time=105,running=false,started=false,keys={},prev={},l
 const dist=(a,x,y)=>Math.hypot(a.x-x,a.y-y);
 const fresh=()=>[0,1].map(()=>[0,1].map(()=>({type:'cp',flip:false,down:false})));
 let cfg=fresh(),linked=true,loaders=[],pool={},auto=0,bonus={r:0,b:0};
+// match rules and your starting spot, set on the pre-match screen
+const STD_RULES={auto:true,block:true,infinite:false,field:false},STD_START={x:3,y:5.625,a:-Math.PI/2};
+// your quadrant is the bottom one: the robot always starts against that wall, inside the diagonals
+const onWall=p=>({x:Math.max(.65,Math.min(5.25,+p.x||3)),y:5.625,a:+p.a||0});
+const saved=(k,d)=>{try{return{...d,...JSON.parse(localStorage.getItem(k))}}catch(e){return{...d}}};
+var myRules=saved('override-rules',STD_RULES),myStart=saved('override-start',STD_START);
+const rules=()=>window.standard?STD_RULES:myRules,startSpot=()=>window.standard?STD_START:onWall(myStart);
 function reset(){
   showBest();
   const solo=$('mode').value==='solo';
-  time=solo?60:105;auto=solo?0:15;bonus={r:0,b:0};togs=['y','y','y','y'];
+  time=solo?60:105;auto=solo||!rules().auto?0:15;bonus={r:0,b:0};togs=['y','y','y','y'];
   loaders=[[.13,.5,'r'],[.13,5.5,'r'],[5.87,.5,'b'],[5.87,5.5,'b']].map(([x,y,t])=>({x,y,t,pin:null,cup:false}));
   const num=id=>Math.max(0,Math.min(+$(id).max,Math.floor(+$(id).value)||0));
   ['r','b'].forEach(t=>pool[t]={pins:[...Array.from({length:num('np')},()=>[t,'y']),...Array.from({length:num('ny')},()=>['y','y'])],cup:num('nc')});
@@ -105,15 +111,17 @@ function reset(){
   [[1,1],[2,2],[4,4],[5,5]].forEach(([x,y])=>{add(x,y,null,{clear:true});
     [[0,-1,'b'],[1,0,'b'],[0,1,'r'],[-1,0,'r']].forEach(([dx,dy,k])=>add(x+dx*.24,y+dy*.24,['y',k],{dx,dy}))});
   const mk=(x,y,a,t,me)=>({x,y,a,t,me,pin:[t,'y'],cup:false,wait:0,stuck:0,lift:0,up:0,h:0,type:'six',spd:1,reach:.55,mass:1});
-  bots=[mk(.35,3.5,0,'r',true)];
+  const at=startSpot();bots=[mk(at.x,at.y,at.a,'r',true)];
   const ty=$('bot').value,[spd,reach,mass]=TYPES[ty];Object.assign(bots[0],{type:ty,spd,reach,mass});
   // every robot starts holding one preload pin, like a real match
   if($('mode').value==='duel')bots.push(mk(5.65,2.5,3.14,'b'));
-  else if(!solo)bots.push(mk(2.5,5.65,-1.57,'r'),mk(5.65,2.5,3.14,'b'),mk(3.5,.35,1.57,'b'));
+  else if(!solo&&$('mode').value!=='alone')bots.push(mk(.35,3.5,0,'r'),mk(5.65,2.5,3.14,'b'),mk(3.5,.35,1.57,'b'));
   bots.slice(1).forEach((q,i)=>{q.type=['cascade','four','six'][i];[q.spd,q.reach,q.mass]=TYPES[q.type]});
+  if(rules().field){const b=bots[0];b.pin=null;items.push({x:b.x+Math.cos(b.a)*.5,y:b.y+Math.sin(b.a)*.5,c:[b.t,'y'],clear:true})}
   if(net==='host')seatRobots();
   syncIntake();
 }
+const goalH=q=>q.q<0?.36:q.own==='n'?.24:.135;
 const other=t=>t==='r'?'b':'r';
 const top_=gl=>gl.stack[gl.stack.length-1];
 const needs=gl=>{const t=top_(gl);return !t||t.cup?(gl.stack.filter(s=>!s.cup).length<gl.max?'pin':null):'cup'};
@@ -159,7 +167,7 @@ function place(b){
 // raise at motor speed, release at the top, then come back down
 function lifting(b,dt){
   const gl=b.job;let t=b.dip>0?0:b.pin||b.cup?.22:0;
-  if(gl)t=Math.min(1.6,(gl.q<0?.34:.18)+gl.stack.filter(p=>!p.cup).length*.27-(needs(gl)==='cup'?.17:.1));
+  if(gl)t=Math.min(1.6,goalH(gl)+gl.stack.filter(p=>!p.cup).length*.27-(needs(gl)==='cup'?.17:.1));
   b.dip=Math.max(0,(b.dip||0)-dt);
   const v=1.3*b.spd*dt;b.h+=Math.max(-v,Math.min(v,t-b.h));
   if(!gl)return;
@@ -230,9 +238,16 @@ function placeOne(b){
   }
   return true;
 }
+const WALL=[[-1,0],[0,-1],[1,0],[0,1]];
+function toggleAt(b){
+  return WALL.findIndex(([nx,ny],i)=>{
+    const gap=[b.x,b.y,6-b.x,6-b.y][i],along=Math.abs(i%2?b.x-3:b.y-3);
+    return gap<=.48&&along<=.56&&-(Math.cos(b.a)*nx+Math.sin(b.a)*ny)>.82});
+}
 function flip(b){
-  const i=TOG.findIndex(p=>dist(b,...p)<.65);
+  const i=toggleAt(b);
   if(i<0)return false;
+  b.spun=performance.now()+700;
   togs[i]=b.me?({y:'r',r:'b',b:'y'})[togs[i]]:b.t;return true;
 }
 const inMid=b=>Math.abs(b.x-3)+Math.abs(b.y-3)<1.3;
@@ -259,8 +274,9 @@ function collide(){
   for(const b of bots){
     const push=(x,y,min,o)=>{let d=dist(b,x,y);if(d<min&&d>0){const m=(min-d)/d,f=o?o.mass/(b.mass+o.mass):1,dx=(b.x-x)*m,dy=(b.y-y)*m;b.x+=dx*f;b.y+=dy*f;if(o){o.x-=dx*(1-f);o.y-=dy*(1-f)}}};
     goals.forEach(q=>push(q.x,q.y,.45));
-    bots.forEach(o=>o!==b&&push(o.x,o.y,.62,o));
-    b.x=Math.max(.3,Math.min(5.7,b.x));b.y=Math.max(.3,Math.min(5.7,b.y));
+    bots.forEach(o=>o!==b&&push(o.x,o.y,.75,o));
+    if(auto&&rules().block){const u=b.t==='b'?1:-1,k=.42-u*(b.x-b.y);if(k>0){b.x+=u*k/2;b.y-=u*k/2}} // autonomous line: stay on your alliance's half
+    b.x=Math.max(.375,Math.min(5.625,b.x));b.y=Math.max(.375,Math.min(5.625,b.y));
   }
 }
 function pieces(){
@@ -286,7 +302,12 @@ function think(b,dt){
   if(b.wait>0){b.wait-=dt;return}
   const near=list=>list.sort((p,q)=>dist(b,p.x,p.y)-dist(b,q.x,q.y))[0];
   let tx=3+(b.y<3?-.5:.5),ty=b.t==='r'?2.5:3.5,act=null,reach=.15;
-  if(time>14){
+  if(auto&&b!==bots[0]){
+    // scripted 15 s: each bot flips one toggle, then holds still (blue total: 20)
+    const i=$('mode').value==='duel'?[2,1].find(n=>togs[n]!==b.t):[0,2,1][bots.indexOf(b)-1];
+    if(i===undefined||togs[i]===b.t)return;
+    [tx,ty]=TOG[i];act=flip;reach=.6;
+  }else if(time>14){
     const gl=near(goals.filter(q=>can(b,q)));
     const ti=togs.findIndex((c,i)=>c!==b.t&&goals.some(q=>q.q===i&&q.stack.length));
     if(ti>=0&&(b===bots[1]||b===bots[3])){[tx,ty]=TOG[ti];act=flip;reach=.5}
@@ -297,6 +318,17 @@ function think(b,dt){
       if(!it){const L=near(loaders.filter(l=>l.t===b.t&&((l.pin&&!b.pin)||(l.cup&&!b.cup)||(!b.pin&&pool[b.t].pins.length))));
         if(L){tx=L.x;ty=L.y;reach=.6;act=null}}
     }
+  }
+  if(act===flip){
+    const i=TOG.findIndex(p=>p[0]===tx&&p[1]===ty),[nx,ny]=WALL[i],gap=[b.x,b.y,6-b.x,6-b.y][i],along=Math.abs(i%2?b.x-3:b.y-3);
+    if(toggleAt(b)===i){if(flip(b))b.wait=1.2;return}
+    if(along<.35&&gap<1.3){
+      let e=Math.atan2(-ny,-nx)-b.a;e=Math.atan2(Math.sin(e),Math.cos(e));
+      if(Math.abs(e)>.2){const t=Math.max(-.6,Math.min(.6,e*1.5));move(b,t,-t,dt)}
+      else move(b,-.45+e,-.45-e,dt);
+      return;
+    }
+    tx-=nx*.8;ty-=ny*.8;act=null;reach=.15;
   }
   const d=dist(b,tx,ty);
   if(d<reach){if(act&&act(b))b.wait=1.2;return}
@@ -316,7 +348,7 @@ function showBest(){const v=readBest();$('best').textContent=$('mode').value==='
 function start(){
   if(net==='guest')return;
   if(running){running=false}
-  else{if(!started||time<=0)reset();started=running=true;$('msg').textContent=auto?'Autonomous: all robots drive themselves.':'Driver control. Get stacking.'}
+  else{if(!started||time<=0)reset();started=running=true;$('msg').textContent=auto?(window.hasAuto()?'Autonomous: running your code.':'Autonomous: your robot stays still until you code it.'):'Driver control. Get stacking.'}
   if(running)beep(660);
   $('go').textContent=running?'Pause':'Resume';$('go').blur();
 }
@@ -326,7 +358,7 @@ function turnPin(b){
   const p=[b.pin[1],b.pin[0]];p.fixed=true;b.pin=p;
   $('msg').textContent='Holding your pin with '+({r:'red',b:'blue',y:'yellow'})[p[1]]+' up.';return true;
 }
-const actions={turn:[turnPin,'You’re not holding a pin.'],grab:[grab,'Get closer and line up your claw (or your back intake), with room to hold the piece.'],place:[place,'Can’t place: get next to a goal that needs your piece and isn’t too tall for your lift.'],flip:[flip,'Drive up to a toggle on the middle of a wall.']};
+const actions={turn:[turnPin,'You’re not holding a pin.'],grab:[grab,'Get closer and line up your claw (or your back intake), with room to hold the piece.'],place:[place,'Can’t place: get next to a goal that needs your piece and isn’t too tall for your lift.'],flip:[flip,'Back up until your spinner touches the toggle on a wall.']};
 function act(n){if(net==='guest'){taps=[...taps];taps[NAMES.indexOf(n)]++;room.presence({n:taps});return}
   if(running&&!auto&&!actions[n][0](bots[0]))$('msg').textContent=actions[n][1]}
 addEventListener('keydown',e=>{
@@ -365,8 +397,8 @@ const R=new THREE.WebGLRenderer({canvas:$('c'),antialias:true});
 R.setPixelRatio(Math.min(devicePixelRatio,2));R.shadowMap.enabled=true;
 const scene=new THREE.Scene(),cam=new THREE.PerspectiveCamera(55,1,.05,60);
 scene.background=new THREE.Color('#dfe3e7');
-scene.add(new THREE.HemisphereLight('#ffffff','#555a66',.75));
-const sun=new THREE.DirectionalLight('#ffffff',.6);sun.position.set(2,7,3);sun.castShadow=true;
+scene.add(new THREE.HemisphereLight('#ffffff','#20242e',.42));
+const sun=new THREE.DirectionalLight('#ffffff',.28);sun.position.set(2,7,3);sun.castShadow=true;
 sun.shadow.mapSize.set(1024,1024);Object.assign(sun.shadow.camera,{left:-4,right:4,top:4,bottom:-4});scene.add(sun);
 const mats={},geos={},gates=[],gm=new WeakMap();
 const hc=document.createElement('canvas');hc.width=128;hc.height=16;const hg=hc.getContext('2d');hg.fillStyle='#fff';hg.fillRect(0,0,128,16);hg.fillStyle='#555';for(let i=4;i<128;i+=12)hg.fillRect(i,5,6,6);
@@ -392,6 +424,7 @@ const line=(x1,z1,x2,z2)=>bx(scene,Math.hypot(x2-x1,z2-z1),.008,.035,'#ffffff',(
   bx(scene,.06,.01,4.4,c,k*4.6,-.11,0);[-2.2,2.2].forEach(z=>bx(scene,1.4,.01,.06,c,k*3.9,-.11,z));
   
 });
+[[6,12,'#1f5565',.004],[36,72,'#244049',-.115]].forEach(([size,n,c,y])=>{const g=new THREE.GridHelper(size,n,c,c);g.position.y=y;scene.add(g)});
 function loaderMesh(i,z,c){
   const g=new THREE.Group();g.position.set(i*3,0,z);g.rotation.y=i>0?Math.PI:0;scene.add(g);
   bx(g,.03,.82,.2,'#111316',.02,.54,0);
@@ -415,15 +448,23 @@ function lathe(key,pts,n,rib){
 }
 const skins={};
 const skin=(c,o=1)=>skins[c+o]||(skins[c+o]=new THREE.MeshStandardMaterial({color:c,roughness:o<1?.08:.55,transparent:o<1,opacity:o,depthWrite:o===1,side:THREE.DoubleSide,flatShading:true}));
-function pinMesh(p,c,x,y,z){
+const LED={r:'#ff2a4d',b:'#2e8bff',y:'#ffe135',w:'#7ffcff'},lamps={};
+function led(p,radius,c,x,y,z){
+  const m=new THREE.Mesh(geos['led'+radius]||(geos['led'+radius]=new THREE.TorusGeometry(radius,.008,6,20)),lamps[c]||(lamps[c]=new THREE.MeshBasicMaterial({color:LED[c]})));
+  m.position.set(x,y,z);m.rotation.x=Math.PI/2;p.add(m);
+}
+function pinMesh(par,c,x,y,z){
+  const p=new THREE.Group();p.position.set(x,y,z);p.scale.set(.85,1,.85);par.add(p);x=y=z=0;
+  led(p,.066,c[1],x,y+.157,z);led(p,.066,c[0],x,y+.113,z);led(p,.033,c[1],x,y+.262,z);led(p,.033,c[0],x,y+.008,z);
   const half=()=>lathe('pin',[[.078,0],[.078,.011],[.062,.025],[.053,.028],[.038,.096],[.037,.132],[.031,.135],[0,.135]],12,true);
   mesh(p,half(),skin(COL[c[1]]),x,y+.135,z);mesh(p,half(),skin(COL[c[0]]),x,y+.135,z).rotation.x=Math.PI;
 }
 function cupMesh(p,down,x,y,z){
-  const g=new THREE.Group();g.position.set(x,y+.135,z);if(!down)g.rotation.x=Math.PI;p.add(g);
+  const g=new THREE.Group();g.position.set(x,y+.135,z);g.scale.set(.77,1,.77);if(!down)g.rotation.x=Math.PI;p.add(g);
   mesh(g,lathe('base',[[.067,-.135],[.064,-.122],[.052,-.004],[.052,0]],16),skin('#4a4f56'),0,0,0);
   mesh(g,lathe('clear',[[.053,0],[.077,.11],[.086,.135]],16),skin('#e6f3ff',.28),0,0,0).castShadow=false;
   const rim=mesh(g,geos.rim||(geos.rim=new THREE.TorusGeometry(.085,.005,6,20)),skin('#707780'),0,.135,0);rim.rotation.x=Math.PI/2;
+  led(g,.087,'w',0,.135,0);led(g,.066,'w',0,-.128,0);
   [0,1,2,3].forEach(k=>{const a=k*Math.PI/2+.4,m=bx(g,.004,.135,.004,'#aab4bd',Math.cos(a)*.066,.067,Math.sin(a)*.066);m.rotation.set(Math.sin(a)*.21,0,-Math.cos(a)*.21)});
 }
 let dyn=new THREE.Group(),robots=[],owner=null,sig='';scene.add(dyn);
@@ -450,7 +491,7 @@ function robot(b){
   let pose;
   if(b.type==='cascade'){
     const stages=[[.02,0],[.045,.333],[.07,.667],[.095,1]].map(([dx,f])=>{const g=new THREE.Group();g.f=f;o.add(g);[-1,1].forEach(k=>bx(g,.035,.62,.035,f%1?D:M,.12+dx,.49,k*(.2-dx*.5)));bx(g,.035,.035,.4,M,.12+dx,.79,0);cy(g,.03,.03,.02,'#ff8c1a',.12+dx,.81,.1).rotation.x=Math.PI/2;return g});
-    pose=h=>{stages.forEach(g=>g.position.y=h*g.f);claw.position.set(.42,.14+h,0)};
+    pose=h=>{stages.forEach(g=>g.position.y=Math.min(h,2.08/o.fit-.84)*g.f);claw.position.set(.42,.14+h,0)};
   }else{
     const arm=new THREE.Group(),posts=[-.18,.18].map(z=>bx(o,.045,1,.045,D,-.26,.2,z));o.add(arm);
     const Z=[-.18,.18],top=b.type==='dr4b'?.55:.48;
@@ -466,7 +507,7 @@ function robot(b){
       });
       claw.position.set(ex+.1,ey+ex0,0)};
   }
-  o.update=(h,shut)=>{pose(h);jaws.forEach(j=>{j.position.set(.02,0,j.k*(shut?.085:.14));j.rotation.y=j.k*(shut?0:-.3)})};
+  o.update=(h,shut)=>{pose(h/o.fit);jaws.forEach(j=>{j.position.set(.02,0,j.k*(shut?.085:.14));j.rotation.y=j.k*(shut?0:-.3)})};
   o.rollers=[];
   if(INTAKE[b.type]){
     // one axle of white wheels across the back, feeding a clear ramp
@@ -479,7 +520,45 @@ function robot(b){
     [.095,.15].forEach(y=>bx(o,.18,.012,.012,'#2b3038',-.34,y,-.264));
   }
   if(b===bots[mine]){const m=cy(o,0,.06,.1,'#ffffff',-.34,.5,0,4);m.rotation.x=Math.PI}
+  const halo=new THREE.Mesh(geos.halo||(geos.halo=new THREE.RingGeometry(.36,.5,40)),new THREE.MeshBasicMaterial({color:b.t==='r'?'#ff6a13':'#22e6ff',transparent:true,opacity:.75,side:THREE.DoubleSide,depthWrite:false}));
+  halo.rotation.x=-Math.PI/2;halo.position.y=.014;o.add(halo);
+  const edge=new THREE.LineBasicMaterial({color:b.t==='r'?'#ff7a18':'#35ecff'}),shell=new THREE.MeshStandardMaterial({color:'#4a525c',roughness:.3,metalness:.7}),hsl={},parts=[];
+  o.traverse(m=>{if(m.isMesh&&m.material.isMeshStandardMaterial&&!m.material.transparent)parts.push(m)});
+  parts.forEach(m=>{m.material.color.getHSL(hsl);if(hsl.s<.3&&hsl.l>.3)m.material=shell;m.add(new THREE.LineSegments(geos['e'+m.geometry.uuid]||(geos['e'+m.geometry.uuid]=new THREE.EdgesGeometry(m.geometry,35)),edge))});
+  // toggle spinner: a finned roller on a mast at the back
+  const mast=new THREE.MeshStandardMaterial({color:'#8d959e',metalness:.6,roughness:.4});
+  [-.11,.11].forEach(z=>mesh(o,geos.mast||(geos.mast=new THREE.BoxGeometry(.03,.4,.03)),mast,-.37,.36,z));
+  const spin=new THREE.Group();spin.position.set(-.43,.54,0);o.add(spin);o.spinner=spin;
+  const tyre=new THREE.MeshBasicMaterial({color:'#f2c21b'}),tip=new THREE.MeshBasicMaterial({color:'#ffffff'});
+  const hub=new THREE.Mesh(geos.hub||(geos.hub=new THREE.CylinderGeometry(.035,.035,.3,10)),tyre);hub.rotation.x=Math.PI/2;spin.add(hub);
+  [0,1,2,3].forEach(k=>{const a=k*Math.PI/2,fin=new THREE.Mesh(geos.fin||(geos.fin=new THREE.BoxGeometry(.07,.022,.28)),k?tyre:tip);fin.position.set(Math.cos(a)*.055,Math.sin(a)*.055,0);fin.rotation.z=a;spin.add(fin)});
+  o.fit=1;o.update(0,false);o.updateMatrixWorld(true);
+  const all=new THREE.Box3(),one=new THREE.Box3();
+  o.traverse(m=>{if(m.isMesh&&m!==halo){m.geometry.computeBoundingBox();all.union(one.copy(m.geometry.boundingBox).applyMatrix4(m.matrixWorld))}});
+  const size=all.getSize(new THREE.Vector3());
+  o.fit=Math.min(1,.75/Math.max(size.x,size.y,size.z));o.scale.setScalar(o.fit);o.held.scale.setScalar(1/o.fit);halo.scale.setScalar(.86/o.fit);
   scene.add(o);return o;
+}
+// a wall of light trails behind each moving robot
+const trails=new Map(),TN=36;
+function lightTrails(){
+  trails.forEach((t,r)=>{if(!robots.includes(r)){scene.remove(t.mesh);t.mesh.geometry.dispose();t.mesh.material.dispose();trails.delete(r)}});
+  robots.forEach((r,i)=>{
+    let t=trails.get(r);
+    if(!t){const g=new THREE.BufferGeometry(),ix=[];g.setAttribute('position',new THREE.BufferAttribute(new Float32Array(TN*6),3));
+      const col=new Float32Array(TN*6),c=new THREE.Color(bots[i].t==='r'?'#ff6a13':'#22e6ff');
+      for(let k=0;k<TN;k++){const f=Math.pow(1-k/TN,1.6);for(let v=0;v<2;v++)col.set([f,f,f],k*6+v*3);if(k<TN-1){const q=k*2;ix.push(q,q+1,q+2,q+1,q+3,q+2)}}
+      g.setAttribute('color',new THREE.BufferAttribute(col,3));g.setIndex(ix);
+      const mesh=new THREE.Mesh(g,new THREE.MeshBasicMaterial({color:c,vertexColors:true,transparent:true,opacity:.7,side:THREE.DoubleSide,depthWrite:false,blending:THREE.AdditiveBlending}));
+      mesh.frustumCulled=false;scene.add(mesh);trails.set(r,t={mesh,pts:[]})}
+    const x=r.position.x-Math.cos(bots[i].a)*.36,z=r.position.z-Math.sin(bots[i].a)*.36,last=t.pts[0];
+    if(last&&Math.hypot(x-last[0],z-last[1])>.6)t.pts=[];
+    t.pts.unshift([x,z]);t.pts.length=Math.min(t.pts.length,TN);
+    const p=t.mesh.geometry.attributes.position;
+    for(let k=0;k<TN;k++){const [u,w]=t.pts[Math.min(k,t.pts.length-1)];const sx=-Math.sin(bots[i].a)*.07,sz=Math.cos(bots[i].a)*.07;p.setXYZ(k*2,u-sx,.03,w-sz);p.setXYZ(k*2+1,u+sx,.15,w+sz)}
+    p.needsUpdate=true;
+    shine(r);t.mesh.material.color.copy(r.userData.shine?.color||new THREE.Color(bots[i].t==='r'?'#ff6a13':'#22e6ff'));
+  });
 }
 function sync(){
   if(owner!==bots){robots.forEach(r=>scene.remove(r));robots=bots.map(robot);owner=bots;if(window.paintSkin)paintSkin();sig=''}
@@ -491,8 +570,8 @@ function sync(){
     else if(i.dx!==undefined&&i.c){const g=new THREE.Group();pinMesh(g,i.c,0,0,0);g.position.set(-i.dx*.135,.07,-i.dy*.135);g.quaternion.setFromUnitVectors(V(0,1,0),V(i.dx,0,i.dy));o.add(g)}
     else if(i.c)pinMesh(o,i.c,0,0,0);else cupMesh(o,!i.clear,0,0,0)});
   goals.forEach(q=>{
-    const x=q.x-3,z=q.y-3,h=q.q<0?.34:.18;
-    cy(dyn,.17,.27,h,q.own==='n'?'#1d2025':COL[q.own],x,h/2,z,4).rotation.y=Math.PI/4;cy(dyn,.125,.125,.03,COL[q.own],x,h,z,6);cy(dyn,.085,.085,.035,'#08090b',x,h+.005,z,6);
+    const x=q.x-3,z=q.y-3,h=goalH(q);
+    cy(dyn,.115,.18,h,q.own==='n'?'#1d2025':COL[q.own],x,h/2,z,4).rotation.y=Math.PI/4;cy(dyn,.088,.088,.03,COL[q.own],x,h,z,6);cy(dyn,.06,.06,.035,'#08090b',x,h+.005,z,6);
     let y=h-.08;q.stack.forEach(p=>{if(p.cup)cupMesh(dyn,p.down,x,y-.135,z);else{pinMesh(dyn,p.c,x,y,z);y+=.27}});
   });
   loaders.forEach(l=>{if(l.cup)cupMesh(dyn,l.down,l.x-3,0,l.y-3);if(l.pin)pinMesh(dyn,l.pin,l.x-3,l.cup?.16:0,l.y-3)});
@@ -515,12 +594,13 @@ function aim(){
   const gl=on&&goals.find(q=>dist(b,q.x,q.y)<b.reach+.13&&can(b,q)&&!offBy(b,q));
   let it=null,d=Infinity;
   if(on)items.forEach(i=>{const n=dist(b,i.x,i.y);if(inReach(b,i)&&n<d&&(i.c?!b.pin:!b.cup)){d=n;it=i}});
-  const tg=on&&TOG.find(p=>dist(b,...p)<.65);
+  const tg=on&&TOG[toggleAt(b)];
   const suck=on&&!b.anim&&items.find(i=>atBack(b,i)&&wants(b,i));
   const at=gl||it||suck||(tg&&{x:tg[0],y:tg[1]});
   ring.visible=!!at;
   if(at){ring.position.set(at.x-3,.012,at.y-3);ring.scale.setScalar(gl?1.5:1);tape.color.set(gl?COL.y:it||suck?'#ffffff':COL[bots[mine].t])}
-  [['place',gl],['grab',it],['flip',tg]].forEach(([a,v])=>document.querySelector(`[data-a=${a}]`).classList.toggle('hot',!!v));
+  const ld=on&&loaders.find(l=>l.t===b.t&&dist(b,l.x,l.y)<.85&&((l.pin&&!b.pin)||(l.cup&&!b.cup)));
+  [['place',gl],['grab',it||ld],['flip',tg]].forEach(([a,v])=>document.querySelector(`[data-a=${a}]`).classList.toggle('hot',!!v));
 }
 const eye=V(-5,3,0),look=V(0,0,0);
 $('c').addEventListener('webglcontextlost',e=>{e.preventDefault();$('msg').textContent='3D graphics stopped. Close and reopen the game.'});
@@ -547,7 +627,7 @@ function draw(){
   bots.forEach((b,i)=>{const r=robots[i];
     const moved=(b.x-3-r.position.x)*Math.cos(b.a)+(b.y-3-r.position.z)*Math.sin(b.a);
     r.wheels.forEach(([w])=>w.rotation.y-=moved*10);
-    r.position.set(b.x-3,0,b.y-3);r.rotation.y=-b.a;ride(r,b);if(running&&(!b.me||auto||intakeOn))r.rollers.forEach(g=>g.rotation.z+=.35);r.update(b.h,!!(b.pin||b.cup))});
+    r.position.set(b.x-3,0,b.y-3);r.rotation.y=-b.a;ride(r,b);r.spinner.rotation.z+=(b.spun>performance.now()?.6:toggleAt(b)>=0?.25:running?.04:0);if(running&&(!b.me||auto||intakeOn))r.rollers.forEach(g=>g.rotation.z+=.35);r.update(b.h,!!(b.pin||b.cup))});
   const w=$('c').clientWidth,h=$('c').clientHeight,sz=R.getSize(new THREE.Vector2());
   if(!w||!h)return;
   if(!isFinite(eye.x+eye.y+eye.z))eye.set(-5,3,0);
@@ -555,10 +635,12 @@ function draw(){
   if(sz.x!==w||sz.y!==h){R.setSize(w,h,false);cam.aspect=w/h;cam.updateProjectionMatrix()}
   const m=bots[mine],x=m.x-3,z=m.y-3,dx=Math.cos(m.a),dz=Math.sin(m.a),v=$('cam').value;
   const far=Math.max(1,1.1/cam.aspect);
-  if(v==='follow'){eye.lerp(V(x-dx*1.7,1.45,z-dz*1.7),.12);look.lerp(V(x+dx*.6,.2+m.h*.5,z+dz*.6),.2)}
+  if(v==='follow'){const over=Math.max(0,Math.max(Math.abs(x-dx*1.7),Math.abs(z-dz*1.7))-2.6);eye.lerp(V(x-dx*1.7,1.45+Math.min(1,over)*1.1,z-dz*1.7),.12);look.lerp(V(x+dx*.6,.2+m.h*.5,z+dz*.6),.2)}
   else if(v==='driver'){const side=m.t==='b'?-1:1;eye.set(-5.3*far*side,3.4*far,0);look.set(-.3*side,0,0)}
   else if(v==='audience'){eye.set(0,4.8*far,6*far);look.set(0,0,.3)}
   else{eye.set(-.01,7*far,0);look.set(0,0,0)}
+  if(document.body.classList.contains('athome')){const a=.75+performance.now()/20000;eye.set(Math.sin(a)*6.4,5.2,Math.cos(a)*6.4);look.set(0,-.3,0)}
+  lightTrails();
   cam.position.copy(eye);cam.lookAt(look);R.render(scene,cam);
 }
 document.querySelectorAll('#loadmenu input,#loadmenu select').forEach(el=>el.onchange=()=>{$('mode').onchange();el.blur()});
@@ -607,18 +689,20 @@ function frame(now){
   const dt=Math.min(.05,(now-last)/1000||0);last=now;
   netTick();
   if(bots[mine]&&net!=='guest')bots[mine].off=!intakeOn;
-  input(dt);
+  const PACE=1.5;
+  input(dt*PACE);
   if(running&&net!=='guest'){
-    bots.filter(b=>auto||!b.me).forEach(b=>think(b,b.t==='b'?dt*(S.bot||100)/100:dt));netDrive(dt);collide();pieces();
-    bots.forEach(b=>{lifting(b,dt);intake(b,dt);if(!auto)autoLoad(b,dt)});
+    bots.filter(b=>auto||!b.me).forEach(b=>think(b,PACE*(b.t==='b'?dt*(S.bot||100)/100:dt)));netDrive(dt*PACE);collide();pieces();
+    bots.forEach(b=>{lifting(b,dt*PACE);intake(b,dt*PACE);if(!auto&&!b.me)autoLoad(b,dt*PACE)});
     loaders.forEach((l,i)=>{if(!bots.some(b=>b.t===l.t&&dist(b,l.x,l.y)<.85))fill(i)});
-    if(auto){auto=Math.max(0,auto-dt);if(!auto&&$('mode').value==='solo')time=0;else if(!auto){const a=scores();bonus=a.r>a.b?{r:12,b:0}:a.b>a.r?{r:0,b:12}:{r:6,b:6};$('msg').textContent='Driver control. Take over!';beep(880,2)}}
+    if(auto){auto=Math.max(0,auto-dt);if(!auto&&$('mode').value==='solo')time=0;else if(!auto){const a=scores();bonus=$('mode').value==='alone'?{r:0,b:0}:a.r>a.b?{r:12,b:0}:a.b>a.r?{r:0,b:12}:{r:6,b:6};$('msg').textContent='Driver control. Take over!';beep(880,2)}}
     else if(time>30&&time-dt<=30){time-=dt;beep(520,2);$('msg').textContent='30 seconds left.'}
     else time-=dt;
     if(free)time=60;
+    else if(rules().infinite&&!auto&&!window.codedRun)time=105;
     if(time<=0){
       time=0;running=started=false;const s=scores();$('go').textContent='Play again';
-      $('msg').textContent=$('mode').value==='solo'?'Time. You scored '+s.r+'.':'Time. '+(s.r>s.b?'Red wins, ':s.b>s.r?'Blue wins, ':'Tie, ')+s.r+' to '+s.b+'.';
+      $('msg').textContent=/solo|alone/.test($('mode').value)?'Time. You scored '+s.r+'.':'Time. '+(s.r>s.b?'Red wins, ':s.b>s.r?'Blue wins, ':'Tie, ')+s.r+' to '+s.b+'.';
       beep(330,3);
       if($('mode').value==='solo'&&!window.codedRun&&s.r>readBest()){try{localStorage.setItem(bestKey(),s.r)}catch(e){}$('msg').textContent+=' New best!';showBest()}
     }
@@ -626,6 +710,7 @@ function frame(now){
   const s=scores(),t=Math.ceil(auto||time);
   $('loads').textContent='Your match loads left: '+pool[bots[mine].t].pins.length+' pins, '+pool[bots[mine].t].cup+' cups'+(INTAKE[bots[mine].type]?'. Intake: '+(!intakeOn?'off':!bots[mine].pin?'back into a pin':!bots[mine].cup?'back into a cup':'full, go score'):'');
   $('r').textContent=s.r;$('b').textContent=s.b;$('t').textContent=(t/60|0)+':'+String(t%60).padStart(2,'0');
+  if(!free&&!auto&&!window.codedRun&&rules().infinite)$('t').textContent='∞';
   if(free){$('r').textContent=$('b').textContent='–';$('t').textContent='TEST'}
   draw();
 }
@@ -638,7 +723,13 @@ showBest();
 // dark mode: follows the device until you press the button
 const root=document.documentElement,sys=matchMedia('(prefers-color-scheme: dark)');
 const isDark=()=>root.dataset.theme?root.dataset.theme==='dark':sys.matches;
-function paint(){const d=isDark();scene.background.set(d?'#171b20':'#dfe3e7');mat('#f4f5f6').color.set(d?'#262d35':'#f4f5f6');$('theme').textContent=d?'Light mode':'Dark mode'}
+function paint(){
+  const glow=(c,col,k)=>{const m=mat(c);m.color.set(col);m.emissive.set(col);m.emissiveIntensity=k};
+  scene.background.set('#24282e');scene.fog=new THREE.Fog('#24282e',12,30);
+  mat('#f4f5f6').color.set('#2a2e34');mat('#8c9094').color.set('#50555c');mat('#8f9397').color.set('#575d64');
+  glow('#ffffff','#2fb4c4',.8);glow('#d5d8dc','#006b85',.8);glow('#e4e6e9','#00465e',.8);
+  // see-through rails so the wall never hides your robot
+  ['#d5d8dc','#e4e6e9'].forEach(c=>Object.assign(mat(c),{transparent:true,opacity:.3,depthWrite:false}))}
 try{const t=localStorage.getItem('override-theme');if(t)root.dataset.theme=t}catch(e){}
 $('theme').onclick=()=>{const t=isDark()?'light':'dark';root.dataset.theme=t;try{localStorage.setItem('override-theme',t)}catch(e){}$('theme').blur()};
 new MutationObserver(paint).observe(root,{attributes:true,attributeFilter:['data-theme']});
@@ -669,7 +760,7 @@ const others=k=>room.peers().filter(p=>!p.sameTab&&p.presence[k]);
 function seatUp(){
   const here=others('j');
   Object.keys(seats).forEach(k=>{if(!here.some(p=>p.peer===k)||seats[k]>=bots.length)delete seats[k]});
-  here.forEach(p=>{if(seats[p.peer]===undefined){const order=$('mode').value==='duel'?[1]:$('joiners').value==='mate'?[1,2,3]:[2,1,3],n=order.find(n=>n<bots.length&&!Object.values(seats).includes(n));if(n)seats[p.peer]=n}});
+  here.forEach(p=>{if(seats[p.peer]===undefined&&Object.keys(seats).length<(window.humans||4)-1){const order=$('mode').value==='duel'?[1]:$('joiners').value==='mate'?[1,2,3]:[2,1,3],n=order.find(n=>n<bots.length&&!Object.values(seats).includes(n));if(n)seats[p.peer]=n}});
   bots.forEach((b,n)=>b.me=n===0||Object.values(seats).includes(n));
   return here;
 }
@@ -795,7 +886,7 @@ const css=document.createElement('style');
 css.textContent='#home{position:fixed;inset:0;z-index:20;background:var(--bg);color:var(--ink);overflow:auto;padding:calc(env(safe-area-inset-top,0px) + 24px) 20px 24px}#home[hidden]{display:none}#home>div:first-child{max-width:420px;margin:auto;display:grid;gap:12px;text-align:center}#home button{padding:16px;font-weight:700}#toMenu{margin:0 0 8px}';
 document.head.append(css);
 const home=document.createElement('nav');home.id='home';
-home.innerHTML='<div><h1>Override Driver Sim</h1><button data-go="duel">1v1 against a bot</button><button data-go="match">2v2 against bots</button><button data-go="online1">Online 1v1</button><button data-go="online">Online 2v2</button><button data-go="solo">Skills (60 seconds)</button><button data-go="best">Best scores</button><button data-go="settings">Settings</button><button data-go="tutorial">Tutorial</button><button data-go="help">How to play</button><button data-go="skins">Skin boxes</button><button data-go="daily">Daily challenges</button><button data-go="stats">My stats</button><input id="code" placeholder="Room code" maxlength="24" style="width:100%"><button data-go="room">Join private room</button><p id="bests"></p></div>';
+home.innerHTML='<div><h1>Override Driver Sim</h1><button data-go="duel">1v1 against a bot</button><button data-go="alone">Full match, just you</button><button data-go="match">2v2 against bots</button><button data-go="online1">Online 1v1</button><button data-go="online">Online 2v2</button><button data-go="solo">Skills (60 seconds)</button><button data-go="best">Best scores</button><button data-go="settings">Settings</button><button data-go="tutorial">Tutorial</button><button data-go="help">How to play</button><button data-go="skins">Skin boxes</button><button data-go="daily">Daily challenges</button><button data-go="stats">My stats</button><input id="code" placeholder="Room code" maxlength="24" style="width:100%"><button data-go="room">Join private room</button><p id="bests"></p></div>';
 document.body.append(home);
 // instructions live on the menu, not under the field
 const help=document.createElement('div');help.hidden=true;help.style.cssText='text-align:left;margin-top:12px';
@@ -816,7 +907,7 @@ home.onclick=e=>{
     if(claudeRoom?.leave)claudeRoom.leave();room=claudeRoom=null;roomCode=c;home.hidden=true;$('online').click();return}
   home.hidden=true;free=false;tut.hidden=true;
   if(go==='tutorial'){$('mode').value='solo';$('mode').onchange();free=true;start();step=0;from=null;tut.hidden=false;scrollTo(0,0)}
-  if(go==='match'||go==='duel'||go==='solo'){$('mode').value=go;$('mode').onchange()}
+  if(go==='match'||go==='duel'||go==='solo'||go==='alone'){$('mode').value=go;$('mode').onchange()}
   if(go==='online'||go==='online1'){$('mode').value=go==='online1'?'duel':'match';$('mode').onchange();$('online').click()}
   if(go==='settings'){$('mode').value='solo';$('mode').onchange();free=true;start();$('settings').open=true;$('msg').textContent='Test drive: no timer or score. Scroll down to change settings.';scrollTo(0,0)}
 };
@@ -843,23 +934,83 @@ function pawWrap(){
   [[-1,74],[1,110]].forEach(([d,x])=>{g.beginPath();g.moveTo(92,94);g.lineTo(x,80);g.lineTo(x,108);g.fill()});dot(92,94,7,7);
   return pawTex=new THREE.CanvasTexture(c);
 }
+const PATTERNS=['stripes','flames','lightning','circuit','hex','camo','stars','checker','waves','scales'];
+const patternOf=sk=>sk[0]==='Pink Paws'?'paws':sk[1]==='Common'?'':sk[0]==='Galaxy'?'stars':sk[0]==='Gold'?'scales':PATTERNS[SKINS.filter(k=>k[1]!=='Common').findIndex(k=>k[0]===sk[0])%PATTERNS.length];
+const art_={};
+function wrapArt(sk){
+  const [name,,col]=sk,kind=patternOf(sk);
+  if(!kind)return null;if(kind==='paws')return pawWrap();if(art_[name])return art_[name];
+  const c=document.createElement('canvas');c.width=c.height=128;const g=c.getContext('2d');
+  let n=[...name].reduce((a,x)=>(a*31+x.charCodeAt(0))%99991,11);const rnd=()=>(n=(n*75+74)%65537)/65537;
+  const main=new THREE.Color(col),hsl={};main.getHSL(hsl);
+  const hi='#'+new THREE.Color().setHSL((hsl.h+[.5,.12,.88,0][n%4])%1,1,n%4===3?.9:.62).getHexString();
+  g.fillStyle='#'+main.clone().multiplyScalar(.35).getHexString();g.fillRect(0,0,128,128);
+  g.fillStyle=g.strokeStyle=hi;g.lineWidth=6;
+  const poly=p=>{g.beginPath();p.forEach(([x,y],i)=>i?g.lineTo(x,y):g.moveTo(x,y));g.closePath();g.fill()};
+  const path=p=>{g.beginPath();p.forEach(([x,y],i)=>i?g.lineTo(x,y):g.moveTo(x,y));g.stroke()};
+  if(kind==='stripes'){g.lineWidth=18;for(let x=-128;x<256;x+=43)path([[x,140],[x+140,0]])}
+  if(kind==='flames')for(const [h,fill] of [[100,col],[66,hi],[34,'#fff']]){g.fillStyle=fill;for(let x=0;x<128;x+=32)poly([[x,128],[x+4,128-h*.5],[x+18,128-h*(.7+rnd()*.3)],[x+20,128-h*.4],[x+32,128]])}
+  if(kind==='lightning')for(const x of [24,70,112]){g.lineWidth=9;path([[x,0],[x-18,48],[x+6,52],[x-14,128]])}
+  if(kind==='circuit'){g.lineWidth=4;for(let i=0;i<14;i++){const x=rnd()*128,y=rnd()*128,x2=rnd()*128;path([[x,y],[x2,y],[x2,y+30]]);g.fillRect(x-5,y-5,10,10);g.beginPath();g.arc(x2,y+30,6,0,7);g.fill()}}
+  if(kind==='hex'){g.lineWidth=4;for(let row=0;row<6;row++)for(let k=0;k<5;k++){const x=k*32+(row%2)*16,y=row*26;g.beginPath();for(let a=0;a<6;a++){const u=a*Math.PI/3+Math.PI/6;g.lineTo(x+15*Math.cos(u),y+15*Math.sin(u))}g.closePath();g.stroke()}}
+  if(kind==='camo')for(let i=0;i<34;i++){g.fillStyle=[col,hi,'#111'][i%3];g.beginPath();g.ellipse(rnd()*128,rnd()*128,8+rnd()*20,6+rnd()*12,rnd()*3,0,7);g.fill()}
+  if(kind==='stars')for(let i=0;i<26;i++){const x=rnd()*128,y=rnd()*128,R=3+rnd()*11;poly([0,1,2,3,4,5,6,7].map(a=>{const u=a*Math.PI/4,d=a%2?R*.3:R;return[x+d*Math.cos(u),y+d*Math.sin(u)]}))}
+  if(kind==='checker')for(let x=0;x<8;x++)for(let y=0;y<8;y++)if((x+y)%2)g.fillRect(x*16,y*16,16,16);
+  if(kind==='waves'){g.lineWidth=10;for(let y=8;y<140;y+=30){g.beginPath();for(let x=0;x<=128;x+=4)g.lineTo(x,y+10*Math.sin(x/128*Math.PI*4));g.stroke()}}
+  if(kind==='scales'){g.lineWidth=5;for(let row=0;row<9;row++)for(let k=0;k<6;k++){g.beginPath();g.arc(k*26+(row%2)*13,row*16,13,0,Math.PI);g.stroke()}}
+  const t=new THREE.CanvasTexture(c);t.wrapS=t.wrapT=THREE.RepeatWrapping;return art_[name]=t;
+}
 function paint3d(group,sk){
-  const hsl={};
+  const art=wrapArt(sk);
+  const [name,rarity,col]=sk,base=new THREE.Color(col),hsl={},made=new Map(),mats=[],lines=new Set();
+  base.getHSL(hsl);base.setHSL(hsl.h,hsl.s,Math.max(.5,hsl.l));
   group.traverse(o=>{
-    if(!o.isMesh||!o.material.color)return;o.material.color.getHSL(hsl);
-    if(hsl.s>.25||hsl.l<.3)return;
-    const m=o.material.clone();m.color.set(sk[2]);
-    if(sk[0]==='Pink Paws'){m.color.set('#ffffff');m.map=pawWrap();o.material=m;return}
-    if(sk[1]==='Epic'){m.emissive.set(sk[2]);m.emissiveIntensity=.35}
-    if(sk[1]==='Legendary'){m.metalness=.8;m.roughness=.25;m.emissive.set(sk[0]==='Gold'?'#5a3d00':sk[2]);if(sk[0]!=='Gold')m.emissive.multiplyScalar(.25)}
+    if(o.isLineSegments){lines.add(o.material);return}
+    if(!o.isMesh||!o.material.isMeshStandardMaterial||o.material.transparent)return;
+    o.material.color.getHSL(hsl);if(hsl.s>.3||hsl.l<.3)return;
+    let m=made.get(o.material);
+    if(!m){m=o.material.clone();m.color.set(col);m.emissive.copy(base);
+      if(art){m.color.set('#ffffff');m.emissive.set('#ffffff');m.map=m.emissiveMap=art}
+      if(rarity==='Legendary'&&name!=='Pink Paws'){m.metalness=art?.3:.8;m.roughness=.25}
+      made.set(o.material,m);mats.push(m)}
     o.material=m});
+  const hash=[...name].reduce((n,c)=>(n*31+c.charCodeAt(0))%9973,7);
+  // big art panels down both sides and a flag on the back, so the design is easy to see
+  let panel=null;
+  if(art){
+    panel=new THREE.MeshBasicMaterial({map:art,side:THREE.DoubleSide});
+    const add=(w,h,x,y,z,turn)=>{const m=new THREE.Mesh(new THREE.PlaneGeometry(w,h),panel);m.position.set(x,y,z);m.rotation.y=turn;group.add(m);
+      m.add(new THREE.LineSegments(new THREE.EdgesGeometry(m.geometry),new THREE.LineBasicMaterial({color:col})))};
+    add(.66,.2,0,.19,.34,0);add(.66,.2,0,.19,-.34,Math.PI);add(.34,.26,-.36,.55,0,-Math.PI/2);
+    const pole=new THREE.Mesh(new THREE.BoxGeometry(.02,.3,.02),new THREE.MeshBasicMaterial({color:col}));pole.position.set(-.36,.34,0);group.add(pole);
+  }
+  group.userData.shine={panel,art,name,rarity,base,mats,lines:[...lines],speed:1+hash%11*.22,phase:hash%628/100,color:base.clone()};
+  shine(group);
+}
+const WHITE=new THREE.Color('#ffffff');
+function shine(group){
+  const g=group.userData.shine;if(!g)return;
+  const still=matchMedia('(prefers-reduced-motion: reduce)').matches,t=still?0:performance.now()/1000*g.speed+g.phase,wave=Math.sin(t*2);
+  let k=.45+.1*wave; // Common: steady, gentle
+  g.color.copy(g.base);
+  if(g.rarity==='Rare')k=.45+.35*wave; // breathing
+  if(g.rarity==='Epic')k=(t*1.3%2<.18||(t*1.3%2>.36&&t*1.3%2<.54))?1:.3; // double blink
+  if(g.rarity==='Legendary'){k=.6+.2*wave;g.color.lerp(WHITE,Math.pow(Math.max(0,Math.sin(t*3.1)),6))} // white glint
+  if(g.name==='Galaxy'){g.color.setHSL(t*.12%1,.9,.6);k=.7}
+  if(g.name==='Neon')k=Math.sin(t*23)>-.6?.9:.25;
+  if(g.name==='Pink Paws')g.color.setHex(0xff5fb0).lerp(WHITE,.5+.5*wave);
+  // the art on Epic and Legendary skins slides across the robot
+  if(g.art&&g.name!=='Pink Paws'&&(g.rarity==='Epic'||g.rarity==='Legendary'))g.art.offset.set(g.rarity==='Legendary'?t*.08%1:0,-t*.12%1);
+  g.mats.forEach(m=>{if(!g.art)m.emissive.copy(g.color);m.emissiveIntensity=g.art?.25+.45*k:k});
+  if(g.panel)g.panel.color.setScalar(.65+.35*Math.min(1,k));
+  g.lines.forEach(m=>m.color.copy(g.color).multiplyScalar(.4+.6*Math.min(1,k+.2)));
 }
 SKINS.push(['Pink Paws','Legendary','#ff8fc7']);
 // free for every robot
 ['cascade','six','four','dr4b'].forEach(t=>{const a=loot.own[t]=loot.own[t]||[];if(!a.includes('Pink Paws'))a.push('Pink Paws')});
 function wornBy(){ // robot number -> skin name
   const out={};
-  if(!net||!room){out[mine]=bots[mine]&&loot.use[bots[mine].type];return out}
+  if(!net||!room){out[mine]=window.tryOn||bots[mine]&&loot.use[bots[mine].type];return out}
   const peers=room.peers(),host=peers.find(p=>p.presence.h),seatMap=net==='host'?seats:(host&&host.presence.s&&host.presence.s.seats)||{};
   peers.forEach(p=>{const n=p.presence.h?0:seatMap[p.peer];if(n!==undefined)out[n]=p.presence.sk});
   return out;
@@ -868,15 +1019,15 @@ function paintSkin(){
   Object.entries(wornBy()).forEach(([n,name])=>{const sk=SKINS.find(k=>k[0]===name);if(sk&&robots[n])paint3d(robots[n],sk)});
 }
 // preview: a spinning copy of the chosen robot
-let view=null,looking='',ownedOnly=false;
-const canvas=document.createElement('canvas');canvas.style.cssText='width:100%;max-width:320px;display:block;margin:8px auto';
+let view=null,looking='',tab='boxes';
+const canvas=document.createElement('canvas');canvas.style.cssText='width:100%;max-width:320px;display:block;margin:8px auto;background:#0b2029;border:1px solid #6ff7ff';
 function preview(){
   if(!view){
     const r=new THREE.WebGLRenderer({canvas,antialias:true,alpha:true});r.setSize(320,240,false);
     const sc=new THREE.Scene(),cm=new THREE.PerspectiveCamera(40,4/3,.1,20),sun2=new THREE.DirectionalLight('#ffffff',.6);
     sun2.position.set(2,4,3);sc.add(new THREE.HemisphereLight('#ffffff','#556070',.8),sun2);
-    cm.position.set(1.4,1.2,1.7);cm.lookAt(0,.4,0);view={r,sc,cm,o:null};
-    setInterval(()=>{if(!home.hidden&&!shop.hidden&&view.o){view.o.rotation.y+=.03;view.r.render(view.sc,view.cm)}},40);
+    cm.position.set(1.55,1.3,1.9);cm.lookAt(0,.4,0);view={r,sc,cm,o:null};
+    setInterval(()=>{if(canvas.offsetParent&&view.o){view.o.rotation.y+=.03;shine(view.o);view.r.render(view.sc,view.cm)}},40);
   }
   if(view.o)view.sc.remove(view.o);
   view.o=robot({...bots[mine],type:pick,pin:null,cup:false});view.o.update(.5,false);
@@ -886,21 +1037,34 @@ function preview(){
 const shop=document.createElement('div');shop.hidden=true;shop.style.marginTop='12px';home.append(shop);
 let pick=$('bot').value;
 function showShop(msg){
-  const have=loot.own[pick]||[];
-  shop.innerHTML='<p><b>Coins: '+loot.coins+'</b></p><select id="lootBot">'+[...$('bot').options].map(o=>'<option value="'+o.value+'"'+(o.value===pick?' selected':'')+'>'+o.text.split(':')[0]+'</option>').join('')+'</select>'
-    +Object.entries(BOXES).map(([n,[cost,odds]])=>'<p><button data-open="'+n+'">'+n+' box ('+cost+' coins)</button><br>'+Object.entries(odds).filter(o=>o[1]).map(([r,p])=>r+' '+p+'%').join(', ')+'</p>').join('')+'<p role="status">'+msg+'</p><p>A repeat gives back half the price of that box. Each finished game pays 10 coins plus your team’s score.</p>'
-    +'<p>Tap a skin to preview it ('+have.length+' of '+SKINS.length+' unlocked):</p><p>'+[['','All'],['1','My skins']].map(([v,t])=>'<button data-tab="'+v+'" aria-pressed="'+(ownedOnly===!!v)+'" style="margin-right:6px'+(ownedOnly===!!v?';background:#f2c21b;color:#17202a':'')+'">'+t+'</button>').join('')+'</p><div style="max-height:240px;overflow:auto">'+['',...SKINS.map(k=>k[0]).filter(n=>!ownedOnly||have.includes(n))].map(n=>{const k=SKINS.find(x=>x[0]===n);return '<button data-look="'+n+'">'+(looking===n?'▶ ':'')+((loot.use[pick]||'')===n?'✓ ':'')+(k?n+' ('+k[1]+')'+(have.includes(n)?'':' 🔒'):'Default look')+'</button>'}).join('')+'</div>';
-  const owned=!looking||have.includes(looking),worn=(loot.use[pick]||'')===looking;
-  shop.append(canvas);
-  shop.insertAdjacentHTML('beforeend','<button data-equip '+(!owned||worn?'disabled':'')+'>'+(worn?'Equipped':owned?'Put it on':'Locked: get it from a box')+'</button>');
-  preview();
+  const have=loot.own[pick]||[],on=v=>v?';background:#ff9d2e;color:#111':'';
+  const coin=document.getElementById('coin');if(coin)coin.textContent='Skins · '+loot.coins+' coins';
+  shop.innerHTML='<p><b>Coins: '+loot.coins+'</b></p><p>'+[['boxes','Skin boxes'],['mine','My skins'],['all','All skins']].map(([v,t])=>'<button data-tab="'+v+'" aria-pressed="'+(tab===v)+'" style="margin:3px'+on(tab===v)+'">'+t+'</button>').join('')+'</p>'
+    +'<select id="lootBot">'+[...$('bot').options].map(o=>'<option value="'+o.value+'"'+(o.value===pick?' selected':'')+'>'+o.text.split(':')[0]+'</option>').join('')+'</select>';
+  if(tab==='boxes')shop.insertAdjacentHTML('beforeend',Object.entries(BOXES).map(([n,[cost,odds]])=>'<p><button data-open="'+n+'">'+n+' box ('+cost+' coins)</button><br>'+Object.entries(odds).filter(o=>o[1]).map(([r,p])=>r+' '+p+'%').join(', ')+'</p>').join('')+'<p role="status">'+msg+'</p><p>A repeat gives back half the price. Each finished game pays 10 coins plus your team’s score.</p>');
+  // the preview: on the boxes tab it appears once you have opened one
+  if(tab!=='boxes'||msg.includes('!')){
+    const sk=SKINS.find(k=>k[0]===looking),owned=!looking||have.includes(looking),worn=(loot.use[pick]||'')===looking;
+    shop.append(canvas);
+    shop.insertAdjacentHTML('beforeend','<p><b>'+(looking||'Default look')+'</b></p><p><button data-equip '+(!owned||worn?'disabled':'')+'>'+(worn?'Equipped':owned?'Put it on':'Locked: get it from a box')+'</button> <button data-try>Try it on the field</button></p>');
+    preview();
+  }
+  if(tab!=='boxes'){
+    const names=['',...SKINS.map(k=>k[0]).filter(n=>tab==='all'||have.includes(n))];
+    shop.insertAdjacentHTML('beforeend','<p>'+have.length+' of '+SKINS.length+' unlocked. Tap one to try it on.</p><div style="max-height:260px;overflow:auto;display:grid;gap:4px">'+names.map(n=>{const k=SKINS.find(x=>x[0]===n);return '<button data-look="'+n+'" style="'+on(looking===n)+'">'+((loot.use[pick]||'')===n?'✓ ':'')+(k?n+' ('+k[1]+(patternOf(k)?' · '+patternOf(k):'')+')'+(have.includes(n)?'':' 🔒'):'Default look')+'</button>'}).join('')+'</div>');
+  }
 }
 shop.onchange=e=>{if(e.target.id==='lootBot'){pick=e.target.value;looking=loot.use[pick]||'';showShop('')}};
 shop.onclick=e=>{
   const d=e.target.dataset;
   if('look' in d){looking=d.look;showShop('')}
   if('equip' in d){loot.use[pick]=looking;keep();owner=null;showShop('')}
-  if('tab' in d){ownedOnly=!!d.tab;showShop('')}
+  if('tab' in d){tab=d.tab;showShop('')}
+  if('try' in d){
+    const before=$('bot').value;$('bot').value=pick;window.tryOn=looking;window.tryBack=before;
+    $('mode').value='solo';$('mode').onchange();home.hidden=true;free=true;owner=null;start();
+    $('msg').textContent='Trying on '+(looking||'the default look')+'. Tap Menu to go back.';scrollTo(0,0);
+  }
   if('open' in d){
     const [cost,odds]=BOXES[d.open];
     if(loot.coins<cost){showShop('Not enough coins yet.');return}
@@ -920,7 +1084,7 @@ const STEPS=[
   ['Drive with the joystick or your drive keys.',(b,f)=>Math.hypot(b.x-f.x,b.y-f.y)>.6],
   ['Score your preload pin: drive to a goal with a yellow mark, raise the lift above it, then lower it (or press Place with manual lift off).',(b,f)=>stacked()>f.n],
   ['Pick something up: press Grab facing a piece, back your intake into one, or visit a loader.',b=>b.pin||b.cup],
-  ['Drive to a yellow bar on the wall and press Toggle.',(b,f)=>togs.join('')!==f.t],
+  ['Turn your back to a yellow bar on the wall, reverse until the spinner touches, then press Toggle.',(b,f)=>togs.join('')!==f.t],
   ['Tutorial done! Tap Menu to play a match.',()=>false]];
 let step=0,from=null,shown=false;
 setInterval(()=>{
@@ -933,7 +1097,7 @@ setInterval(()=>{
   const over=!free&&home.hidden&&time<=0;
   if(over&&!shown){
     const won=10+scores()[bots[mine].t];loot.coins+=won;keep();
-    const s=scores(),solo=$('mode').value==='solo';
+    const s=scores(),solo=/solo|alone/.test($('mode').value);
     end.innerHTML='<h2>'+(solo?'Time!':s.r>s.b?'Red wins':s.b>s.r?'Blue wins':'Tie')+'</h2><p>Red '+s.r+(solo?'':' · Blue '+s.b)+'</p>'+(solo?'':'<p>Autonomous bonus: red '+bonus.r+', blue '+bonus.b+'</p>')+(net==='guest'?'':'<button data-again>Play again</button>');
     const extra=finished(scores(),solo);
     end.insertAdjacentHTML('beforeend','<p><b>+'+won+' coins</b> '+extra+'(you have '+loot.coins+')</p>');
@@ -1023,7 +1187,7 @@ lifting=(b,dt)=>{
   b.dip=Math.max(0,(b.dip||0)-dt);
   const was=b.h;
   b.h=Math.max(0,Math.min(1.6,b.h+dir*1.3*b.spd*dt));
-  const at=q=>Math.min(1.6,(q.q<0?.34:.18)+q.stack.filter(p=>!p.cup).length*.27-(needs(q)==='cup'?.17:.1));
+  const at=q=>Math.min(1.6,(goalH(q))+q.stack.filter(p=>!p.cup).length*.27-(needs(q)==='cup'?.17:.1));
   // lower the lift onto a goal to score, like the real robot
   if(dir<0){const q=goals.find(q=>dist(b,q.x,q.y)<b.reach+.13&&can(b,q)&&was>at(q)&&b.h<=at(q));if(q){b.h=at(q);b.job=null;placeOne(b);return}}
   const gl=b.job;if(!gl)return;
@@ -1192,7 +1356,7 @@ const first={simple:read('override-auto','forward 1\nwait 0.5'),vex:read('overri
 // one program for the full match (15 s) and one for skills (60 s)
 const KINDS={match:'',skills:'-skills'},code={},mode={},use={};
 for(const k in KINDS){const x=KINDS[k];
-  mode[k]=read('override-auto-mode'+x,'simple');use[k]=read('override-auto-use'+x,'0')==='1';
+  mode[k]=read('override-auto-mode'+x,'simple');use[k]=read('override-auto-use'+x,'1')==='1';
   code[k]={simple:read('override-auto'+x,first.simple),vex:read('override-auto-vex'+x,first.vex)}}
 const kind=()=>$('mode').value==='solo'?'skills':'match';
 const ROLES={left:'Left motors',right:'Right motors',lift:'Lift',claw:'Claw',intake:'Intake',wrist:'Wrist',toggle:'Toggle'};
@@ -1284,13 +1448,16 @@ function run(b,dt){
   move(b,a,c,dt);
   for(const [s,x] of [[l,a],[r,c]]){const d=x*2.2*b.spd*dt*DEG;s.pos+=d;s.left-=Math.abs(d);if(s.left<.5)s.left=0}
 }
-const bot=think;think=(b,dt)=>{if(b===bots[0]&&auto&&(testing||use[kind()]))run(b,dt);else bot(b,dt)};
+const bot=think;think=(b,dt)=>{if(auto&&b===bots[0]){if(testing||has(kind()))run(b,dt)}else if(!(auto&&b.me))bot(b,dt)};
+let skillsAuto=false;const typed={};
+const has=k=>use[k]&&!!(typed[k+mode[k]]||read((mode[k]==='vex'?'override-auto-vex':'override-auto')+KINDS[k],'')).trim();
+window.hasAuto=()=>testing||has(kind());
 const autoLift=lifting;
-lifting=(b,dt)=>{if(b===bots[0]&&auto&&(testing||use[kind()])&&!b.job&&(lift!==null||liftDir)){const s=1.3*b.spd*dt;
+lifting=(b,dt)=>{if(b===bots[0]&&auto&&(testing||has(kind()))&&!b.job&&(lift!==null||liftDir)){const s=1.3*b.spd*dt;
   if(liftDir)b.h=Math.max(0,Math.min(1.6,b.h+liftDir*s));else b.h+=Math.max(-s,Math.min(s,lift-b.h));return}autoLift(b,dt)};
 const plain=reset;
 reset=()=>{plain();testing=false;lastAuto=0;
-  window.codedRun=!net&&!free&&kind()==='skills'&&use.skills;
+  window.codedRun=!net&&!free&&kind()==='skills'&&skillsAuto&&has('skills');
   if(window.codedRun)auto=60};
 const panel=document.createElement('div');panel.hidden=true;
 panel.style.cssText='position:fixed;inset:0;z-index:24;background:var(--bg);color:var(--ink);overflow:auto;padding:calc(env(safe-area-inset-top,0px) + 12px) 16px 24px';
@@ -1306,7 +1473,7 @@ function show(){
 }
 panel.querySelectorAll('[data-mode]').forEach(x=>x.onclick=()=>{mode[edit]=x.dataset.mode;write('override-auto-mode'+KINDS[edit],mode[edit]);show()});
 panel.querySelectorAll('[data-kind]').forEach(x=>x.onclick=()=>{edit=x.dataset.kind;show()});
-area.oninput=()=>{code[edit][mode[edit]]=area.value;write((mode[edit]==='vex'?'override-auto-vex':'override-auto')+KINDS[edit],area.value);$('a_msg').textContent=''};
+area.oninput=()=>{code[edit][mode[edit]]=area.value;typed[edit+mode[edit]]=area.value;use[edit]=true;$('a_use').checked=true;write('override-auto-use'+KINDS[edit],'1');write((mode[edit]==='vex'?'override-auto-vex':'override-auto')+KINDS[edit],area.value);$('a_msg').textContent=''};
 for(const role in ROLES){const l=document.createElement('p');l.innerHTML='<label>'+ROLES[role]+' <input style="width:200px"></label>';const i=l.querySelector('input');i.value=names[role];i.onkeydown=e=>e.stopPropagation();i.oninput=()=>{names[role]=i.value;write('override-motors',JSON.stringify(names))};$('a_motors').append(l)}
 $('a_use').onchange=e=>{use[edit]=e.target.checked;write('override-auto-use'+KINDS[edit],use[edit]?'1':'0')};
 const check=()=>{try{program(edit)();return true}catch(e){$('a_msg').textContent=e.message;return false}};
@@ -1323,9 +1490,412 @@ setInterval(()=>{
   if(!home.hidden){testing=false;return}
   if(!auto){testing=false;if(msg)$('msg').textContent='Code error: '+msg}
 },100);
+window.autoSkills={set:on=>skillsAuto=on,ready:()=>has('skills'),edit:()=>{edit='skills';show();panel.hidden=false}};
 const open=document.createElement('button');open.textContent='Code autonomous';
 open.onclick=()=>{show();panel.hidden=false};
 home.firstElementChild.querySelector('[data-go=best]').before(open);
+})();
+</script>
+<script>
+// title screen, then a main menu where each button opens its own mini menu
+(()=>{
+const css=document.createElement('style');
+css.textContent=`
+body.athome #c{position:fixed;inset:0;width:100vw;height:100%;z-index:19;border-radius:0}
+body.athome #touch,body.athome main>:not(#stage){visibility:hidden}
+#home{--panel:#1c1e23;--ink:#eef1f4;--bg:#121317;color:#eef1f4;background:linear-gradient(#0b0c0fe6,#0b0c0f66 35%,#0b0c0fd9);font-family:'Pixelify Sans',monospace;padding:calc(env(safe-area-inset-top,0px) + 12px) 16px 24px}
+#home>div:first-child{max-width:460px}
+#home button,#home input,#home select{font-family:'Pixelify Sans',monospace;text-transform:uppercase;letter-spacing:1px;background:#1b1d22e6;color:#eef1f4;border:3px solid #3b3e46;border-radius:0;box-shadow:inset 0 3px #2a2d34}
+#home button:active{transform:translateY(2px)}
+#home h1{margin:8px 0 0;font-size:clamp(46px,14vw,70px);line-height:1;color:#f5c518;text-shadow:0 5px #000;text-align:left;text-transform:uppercase}
+#home .sub{text-align:left;color:#9a9da5;border-left:8px solid #c9a016;padding-left:12px;text-transform:uppercase}
+#home [hidden]{display:none!important}
+#main,.mini{display:grid;gap:12px}
+#home #main>button{font-size:26px;padding:18px}
+#home .three{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px}
+#home .three button{font-size:17px;padding:14px 2px}
+#top{display:flex;gap:8px}#top button{flex:1;padding:10px 4px}
+#coin{color:#f5c518}
+.mini h2{margin:0;font-size:32px;color:#f5c518;text-transform:uppercase}
+#splash{position:fixed;inset:0;display:flex;flex-direction:column;justify-content:flex-end;align-items:flex-start;padding:0 20px calc(env(safe-area-inset-bottom,0px) + 40px);cursor:pointer;background:linear-gradient(#0000 50%,#0b0c0fe6)}
+#splash .big{font-size:clamp(56px,17vw,120px);line-height:.9;color:#eef1f4;text-shadow:4px 4px #6b778a,8px 8px #000}
+#splash .big span{color:#3fc8ee;text-shadow:4px 4px #157ca8,8px 8px #000;display:block}
+#splash .tag{font-size:26px;color:#d5a915;margin:18px 0}
+#home #splash button{border:0;background:none;box-shadow:none;color:#9a9da5;padding:8px 0;font-size:20px}`;
+document.head.append(css);
+const wrap=home.firstElementChild,q=x=>wrap.querySelector(x),go=n=>q('[data-go='+n+']'),text=t=>[...wrap.querySelectorAll('button')].find(b=>b.textContent===t);
+const make=(tag,html,cls)=>{const e=document.createElement(tag);e.innerHTML=html||'';if(cls)e.className=cls;return e};
+const replay=text('Watch last replay'),open=text('Open replay file'),auton=text('Code autonomous'),file=wrap.querySelector('input[type=file]');
+const main=make('div');main.id='main';
+const pages={};
+const note=t=>make('p',t,'sub');
+function page(key,title,items){const p=make('div','','mini');p.hidden=true;p.append(make('h2',title),...items);const back=make('button','◀ Back');back.onclick=()=>show('main');p.append(back);pages[key]=p}
+const btn=(label,fn)=>{const b=make('button',label);b.onclick=fn;return b};
+const rename=(el,t)=>{el.textContent=t;return el};
+// picking a mode starts the match right away
+['duel','match','solo','alone'].forEach(n=>go(n).addEventListener('click',()=>setTimeout(()=>{if(!running)start()})));
+// ranked: 1v1 against the hard bot, rating kept on this device
+let ranked=null;
+const rating=()=>loot.rating??1000,rank=make('p','','sub');
+const play=btn('Play ranked match',()=>{const before=S.bot;window.standard=true;go('duel').click();S.bot=135;ranked={before,on:false}});
+page('single','Single player',[rename(go('duel'),'1v1 against a bot'),rename(go('match'),'2v2 against bots'),go('alone'),go('tutorial')]);
+page('ranked','Ranked',[rank,play,note('1v1 against the Hard bot. A win is +25, a loss is -20.')]);
+const friends=(label,people,spot)=>btn(label,()=>{window.humans=people;$('joiners').value=spot;$('joiners').onchange();go('online').click()});
+go('online').addEventListener('click',e=>{if(e.isTrusted||window.picked===go('online'))window.humans=4});
+page('multi','Multiplayer',[go('online1'),friends('2v2: 2 humans as a team + 2 bots',2,'mate'),friends('2v2: 2 humans as rivals + 2 bots',2,'foe'),friends('2v2: 3 humans + 1 bot',3,'mate'),rename(go('online'),'2v2: up to 4 humans'),q('#code'),go('room')]);
+const solo=rename(go('solo'),'Driver skills (60 s)'),need=note('');
+solo.addEventListener('click',e=>{if(e.isTrusted||window.picked===solo)autoSkills.set(false)});
+const runAuto=btn('Autonomous skills (60 s)',()=>{
+  if(!autoSkills.ready()){need.textContent='No autonomous yet. Code your own first.';return}
+  autoSkills.set(true);go('solo').dispatchEvent(new MouseEvent('click',{bubbles:true}));autoSkills.set(true);$('mode').onchange();setTimeout(()=>{running=false;start()},30)});
+page('skills','Skills',[solo,runAuto,btn('Code my skills autonomous',()=>{need.textContent='';autoSkills.edit()}),need]);
+page('boards','Leaderboards',[go('best'),go('stats'),go('daily'),note('Scores are saved on this device only.')]);
+page('settings','Settings',[rename(go('settings'),'Controls and graphics'),go('help')]);
+page('replays','Replays',[replay,open,file]);
+page('auton','Auton',[auton,note('Write your own autonomous with simple commands or VEX code.')]);
+page('shop','Skins',[shop]);
+const out=[q('#bests')];
+const shopBtn=btn('',()=>show('shop'));shopBtn.id='coin';
+const top=make('div');top.id='top';top.append(shopBtn,btn('How to play',()=>{show('settings');help.hidden=false}));
+const big=(label,key)=>btn(label,()=>show(key));
+const three=make('div','','three');three.append(big('Settings','settings'),big('Replays','replays'),big('Auton','auton'));
+main.append(top,make('h1','Override'),note('Driver sim · unofficial fan game'),big('Single player','single'),big('Ranked','ranked'),big('Multiplayer','multi'),big('Skills','skills'),big('Leaderboards','boards'),three);
+wrap.replaceChildren(main,...Object.values(pages),...out);
+function show(key){
+  main.hidden=key!=='main';Object.entries(pages).forEach(([k,p])=>p.hidden=k!==key);
+  out[0].innerHTML='';shop.hidden=true;help.hidden=true;
+  shopBtn.textContent='Skins · '+loot.coins+' coins';rank.textContent='Your rating: '+rating();
+  home.scrollTop=0;
+  if(key==='shop'){shop.hidden=false;pick=$('bot').value;looking=loot.use[pick]||'';tab='boxes';showShop('')}
+}
+show('main');
+const splash=make('div','<div class="big">OVERRIDE<span>SIM</span></div><div class="tag">DRIVER PRACTICE</div>');splash.id='splash';
+splash.append(make('button','Tap to continue'));
+wrap.hidden=true;home.append(splash);
+splash.onclick=e=>{e.stopPropagation();splash.remove();wrap.hidden=false};
+const sync=()=>{document.body.classList.toggle('athome',!home.hidden);if(!home.hidden&&splash.isConnected===false)show('main')};
+new MutationObserver(sync).observe(home,{attributes:true,attributeFilter:['hidden']});sync();
+$('toMenu').addEventListener('click',()=>{window.standard=false;if(window.tryBack){$('bot').value=window.tryBack;window.tryOn=window.tryBack=null;owner=null;$('mode').onchange()}if(ranked){S.bot=ranked.before;ranked=null}});
+setInterval(()=>{
+  if(!ranked)return;
+  if(running)ranked.on=true;
+  if(ranked.on&&time<=0){const x=scores(),d=x.r>x.b?25:x.b>x.r?-20:0;loot.rating=Math.max(0,rating()+d);keep();
+    $('msg').textContent+=' Rating '+(d>0?'+':'')+d+' → '+loot.rating+'.';S.bot=ranked.before;ranked=null}
+},200);
+})();
+</script>
+<script>
+// Grid League look
+(()=>{
+root.dataset.theme='dark';$('theme').hidden=true;paint();
+const css=document.createElement('style');
+css.textContent=`
+:root[data-theme=dark]{--bg:#1f2227;--ink:#e9fbff;--panel:#03101a}
+body,button,select,input{font-family:'Chakra Petch',sans-serif}
+button,select{border:1px solid #6ff7ff;border-radius:2px;box-shadow:0 0 8px #6ff7ff55}
+#board{font-family:Orbitron,sans-serif;font-size:26px;gap:4px}
+#board div{border-bottom:3px solid}#r{background:#1c0800;border-color:#ff7a18}#b{background:#00151c;border-color:#22e6ff}#t{background:#1f2227cc;border-color:#6ff7ff}
+#acts button{background:#02080dcc;border-color:#6ff7ff;border-radius:12px 2px}#acts button.hot{background:#ff9d2e;color:#111}
+#stick{border-color:#ff7a18;background:#02080d99;box-shadow:0 0 16px #ff7a1888}#knob{background:radial-gradient(#fff,#ff7a18)}
+#home{--panel:#03101a;--bg:#1f2227;background:radial-gradient(circle at 80% 0,#ff7a1833,#0000 45%),linear-gradient(#1f2227e6,#1f222788 40%,#1f2227f2)}
+#home button,#home input,#home select{font-family:'Chakra Petch',sans-serif;background:linear-gradient(135deg,#001820dd,#000a10ee);border:0;border-left:4px solid #6ff7ff;box-shadow:none;clip-path:polygon(0 0,calc(100% - 16px) 0,100% 16px,100% 100%,16px 100%,0 calc(100% - 16px))}
+#home button.padsel,#home button:focus-visible{border-left-color:#ff9d2e;color:#ff9d2e}
+#home h1{font:900 clamp(34px,11vw,54px)/1.05 Orbitron,sans-serif;color:#fff;text-shadow:0 0 12px #6ff7ff,3px 3px #ff7a18;letter-spacing:2px}
+#home .sub{border-left:0;padding:0;color:#8fb6d8}
+#main{grid-template-columns:1fr 1fr}
+#main>#top,#main>h1,#main>.sub,#main>.three{grid-column:1/-1}
+#home #main>button{font-size:19px;padding:22px 6px;border-left-color:#ff7a18}
+#home #main>button.hero{grid-column:1/-1;font:900 26px Orbitron,sans-serif;padding:30px 10px;background:linear-gradient(90deg,#00333d,#000a10 50%,#3a1600)}
+#coin{color:#ff9d2e}
+.mini h2{font-family:Orbitron,sans-serif;color:#6ff7ff;text-shadow:0 0 10px #6ff7ff88}
+#splash{align-items:center;text-align:center;justify-content:space-between;padding-top:calc(env(safe-area-inset-top,0px) + 8vh);background:linear-gradient(#1f2227cc,#0000 35%,#0000 60%,#1f2227f2)}
+#splash .big{font:900 clamp(36px,11.5vw,84px)/1.1 Orbitron,sans-serif;color:#fff;text-shadow:0 0 18px #6ff7ff,4px 4px #ff7a18}
+#splash .big span{color:#ff9d2e;text-shadow:0 0 16px #ff9d2e;font-size:.42em;letter-spacing:.3em}
+#splash .tag{display:none}
+#home #splash button{border:2px solid #6ff7ff;clip-path:none;border-radius:40px;padding:12px 34px;color:#6ff7ff;box-shadow:0 0 18px #6ff7ff88;animation:pulse 1.6s infinite}
+@keyframes pulse{50%{opacity:.5}}
+@media(prefers-reduced-motion:reduce){#home #splash button{animation:none}}`;
+css.textContent+=`
+#home{background:linear-gradient(#1f2227f2,#1f222799 40%,#1f2227fa)}
+#home button,#home input,#home select{clip-path:none;border:1px solid #6ff7ff;border-radius:3px;box-shadow:0 0 10px #00d9ff88,inset 0 0 14px #00d9ff33;text-transform:uppercase;letter-spacing:2px}
+#home #main>button{border-color:#6ff7ff;font-size:17px;letter-spacing:1px}
+#home #main>button.hero{border:2px solid #ff7a18;box-shadow:0 0 18px #ff7a18aa,inset 0 0 24px #ff7a1844;font-size:23px}
+#home h1,#splash .big{color:#eaffff!important;text-shadow:0 0 6px #6ff7ff,0 0 22px #00d9ff!important;letter-spacing:6px!important}
+#home #splash button{border-radius:3px}
+#acts button,#toMenu,#go,#board div{box-shadow:0 0 10px #00d9ff77}
+#acts button{border-radius:3px}`;
+document.head.append(css);
+home.querySelector('#splash .big').innerHTML='OVERRIDE<span style="display:block">GRID LEAGUE</span>';
+home.querySelector('#splash button').textContent='Enter the arena';
+home.querySelector('#main h1').textContent='Override';
+home.querySelector('#main>.sub').textContent='Grid League · unofficial fan sim';
+home.querySelector('#main>button').classList.add('hero');
+})();
+</script>
+<script>
+// pre-game screen: pick a robot and set match loads before the match opens
+(()=>{
+const wrap=home.firstElementChild,has=(b,t)=>b.textContent.startsWith(t);
+const css=document.createElement('style');
+css.textContent=`
+main>.bar,#msg,#loads,#loadmenu,#settings:not([open]){display:none!important}
+#startHost[hidden]{display:none}
+#map svg{width:100%;display:block;touch-action:none;background:#000508;border:2px solid #6ff7ff}
+#setups{display:flex;gap:8px;margin-bottom:8px}#setups button{flex:1}
+#turn{display:flex;justify-content:center;align-items:center;gap:16px;text-transform:uppercase}
+#home #turn button{font-size:24px;padding:6px 20px}
+#home #setups button[aria-pressed=true],#home .rule button[aria-pressed=true]{border-color:#ff7a18;color:#ff9d2e;box-shadow:0 0 12px #ff7a18}
+#rulesBtn[hidden],#pre section[hidden]{display:none}
+#sheet{position:fixed;inset:0;z-index:5;background:#000c;display:grid;place-content:center;padding:16px}
+#sheet[hidden]{display:none}
+#sheet>div{width:min(420px,88vw);max-height:86vh;overflow:auto;border:1px solid #6ff7ff;background:#000d12;padding:14px;box-shadow:0 0 24px #00d9ff66;text-transform:uppercase}
+.rule{display:flex;align-items:center;gap:8px;margin:10px 0}.rule span{flex:1;text-align:left}
+#home .rule button{font-size:13px;padding:10px 12px;letter-spacing:1px}
+#startHost{display:block;margin:8px auto;padding:12px 28px;border-color:#ff7a18}
+#pre{max-width:480px;margin:auto;display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
+#pre[hidden]{display:none}
+#pre section{border:1px solid #6ff7ff66;background:#000d12ee;padding:12px;box-shadow:inset 0 0 18px #00d9ff22}
+#pre h3{margin:0 0 8px;text-transform:uppercase;letter-spacing:3px;color:#6ff7ff;display:flex;justify-content:space-between;align-items:center}
+#pre canvas{width:240px!important;height:180px!important;margin:auto!important}
+#types{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+#home #types button[aria-pressed=true],#home #slots button.on{border-color:#ff7a18;box-shadow:0 0 12px #ff7a18,inset 0 0 14px #ff7a1866;color:#ff9d2e}
+.stat{display:flex;justify-content:space-between;margin-top:8px;text-transform:uppercase}
+.meter{height:8px;background:#0b2029}.meter i{display:block;height:100%;background:#6ff7ff;box-shadow:0 0 8px #6ff7ff}
+#slots .ld{border:1px solid #ff7a1888;border-radius:0;text-transform:uppercase}
+#slots .col{display:flex;flex-direction:column;align-items:center;gap:4px}
+#home #slots button{padding:7px 8px;font-size:13px;letter-spacing:1px}
+#home #slots .art{background:none;border:0;box-shadow:none;padding:0}
+#slots polygon{stroke:#6ff7ff;stroke-width:1.2}
+#counts{display:flex;justify-content:space-between;gap:6px;text-transform:uppercase}
+#foot{position:sticky;bottom:-24px;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;padding:10px 0 24px;background:#1f2227}
+#home #foot button{font-size:14px;letter-spacing:1px;padding:14px 2px}
+#home #foot .start{grid-column:1/-1;padding:18px;font:900 26px Orbitron,sans-serif;background:#ff7a18;color:#000;border-color:#ff7a18}
+@media(max-height:520px){#foot{position:static}}
+@media(orientation:landscape) and (pointer:coarse) and (max-height:600px){
+body:not(:has(#settings[open])) #pauseGame{position:fixed;top:4px;right:calc(8px + env(safe-area-inset-right,0px));z-index:6;margin:0!important}
+body:not(:has(#settings[open])) #startHost{position:fixed;top:90px;left:50%;transform:translateX(-50%);z-index:7}}`;
+document.head.append(css);
+[...document.querySelectorAll('button')].find(b=>b.textContent==='⏸ Pause').id='pauseGame';
+const el=(tag,id,html)=>{const e=document.createElement(tag);if(id)e.id=id;e.innerHTML=html||'';return e};
+const btn=(t,fn)=>{const b=el('button','',t);b.onclick=fn;return b};
+const pre=el('div','pre');pre.hidden=true;home.append(pre);
+// robot
+const robotBox=el('section','','<h3>Your robot</h3>'),types=el('div','types'),shown=el('div'),stats=el('div');
+robotBox.append(shown,types,stats);
+const names=[...$('bot').options].map(o=>[o.value,o.text.split(':')[0]]);
+try{const v=localStorage.getItem('override-bot');if(TYPES[v])$('bot').value=v}catch(e){}
+const meter=(name,text,part)=>'<div class="stat"><span>'+name+'</span><span>'+text+'</span></div><div class="meter"><i style="width:'+Math.round(part*100)+'%"></i></div>';
+function robotInfo(){
+  const v=$('bot').value,[spd,,,max]=TYPES[v],up=1.6/(1.95*spd);
+  types.innerHTML='';names.forEach(([k,n])=>{const b=btn(n,()=>{$('bot').value=k;try{localStorage.setItem('override-bot',k)}catch(e){}$('mode').onchange();robotInfo()});b.setAttribute('aria-pressed',k===v);types.append(b)});
+  stats.innerHTML=meter('Speed',(6.6*spd).toFixed(1)+' ft/s',spd/1.45)+meter('Turn rate',Math.round(412*Math.sqrt(spd))+' deg/s',Math.sqrt(spd/1.45))+meter('Lift',up.toFixed(1)+' s to the top',.85*spd/1.45)
+    +meter('Tallest stack',max+' pins'+(INTAKE[v]?' · has intake':''),max/6);
+  pick=v;looking=loot.use[v]||'';shown.append(canvas);preview();
+}
+// match loads: the same editor that used to sit under the field
+const loadBox=el('section','','<h3><span>Match loads</span></h3>'),counts=el('div','counts');
+loadBox.firstChild.append(btn('Reset',()=>{$('np').value=12;$('ny').value=1;$('nc').value=12;cfg=fresh();linked=true;menu();$('mode').onchange()}));
+['np','ny','nc'].forEach(id=>counts.append($(id).parentNode));
+loadBox.append($('slots'),counts);$('loadmenu').remove();
+let choice=null,replaying=false;
+const close=()=>{pre.hidden=true;wrap.hidden=false};
+const launch=b=>{close();window.picked=b;replaying=true;b.click();replaying=false;window.picked=null};
+const named=n=>wrap.querySelector('[data-go='+n+']'),foot=el('div','foot');
+const start_=btn('Start',()=>launch(choice));start_.className='start';
+foot.append(start_,btn('Back',close),btn('Settings',()=>launch(named('settings'))),btn('Training',()=>launch(named('tutorial'))));
+// field map: drag your robot, or use the standard start
+const TAU=Math.PI*2,keepStart=()=>{try{localStorage.setItem('override-start',JSON.stringify(myStart))}catch(e){}},keepRules=()=>{try{localStorage.setItem('override-rules',JSON.stringify(myRules))}catch(e){}};
+const rulesBtn=btn('',()=>sheet.hidden=false);rulesBtn.id='rulesBtn';
+const mapBox=el('section','','<h3>Starting setup</h3>'),tabs=el('div','setups'),map=el('div','map'),turn=el('div','turn');
+const std=btn('Standard',()=>setStart({...STD_START})),mine_=btn('My setup',()=>setStart(saved('override-custom',STD_START)));
+tabs.append(std,mine_);
+const deg=()=>((Math.round(-myStart.a*180/Math.PI)%360)+360)%360,isStd=()=>Math.abs(myStart.x-3)<.01&&deg()===90;
+function setStart(p){p=onWall(p);myStart=p;keepStart();if(!isStd())try{localStorage.setItem('override-custom',JSON.stringify(p))}catch(e){}$('mode').onchange();drawMap()}
+const spin=d=>setStart({...myStart,a:(myStart.a-d*Math.PI/12)%TAU}),label_=el('span');
+turn.append(btn('‹',()=>spin(1)),label_,btn('›',()=>spin(-1)));
+myStart=onWall(myStart);
+mapBox.append(tabs,map,el('p','','Slide your robot along your wall. Drag the orange knob, or use the arrows, to turn it.'),turn);
+const dot=(x,y,rad,fill,stroke='#6ff7ff')=>'<circle cx="'+x+'" cy="'+y+'" r="'+rad+'" fill="'+fill+'" stroke="'+stroke+'" stroke-width=".03"/>';
+const line=(a,b,c,d,col,w=.03)=>'<line x1="'+a+'" y1="'+b+'" x2="'+c+'" y2="'+d+'" stroke="'+col+'" stroke-width="'+w+'"/>';
+function drawMap(){
+  let h='<svg viewBox="-.12 -.12 6.24 6.24" role="img" aria-label="Field map with your starting spot"><path d="M0 0V6H6Z" fill="#d63a4430"/><path d="M0 0H6V6Z" fill="#2b6fd030"/>';
+  for(let i=0;i<=6;i++)h+=line(i,0,i,6,'#0c5a73',.015)+line(0,i,6,i,'#0c5a73',.015);
+  h+=line(.1,0,6,5.9,'#eaffff')+line(0,.1,5.9,6,'#eaffff')+'<path d="M3 1.7L4.3 3L3 4.3L1.7 3Z" fill="none" stroke="#eaffff" stroke-width=".03"/>';
+  h+='<path d="M0 6L3 3L6 6Z" fill="#ff7a1826" stroke="#ff7a18" stroke-width=".04" stroke-dasharray=".14 .1"/>';
+  TOG.forEach(([x,y],i)=>h+=i%2?line(x,y-.55,x,y+.55,'#f2c21b',.12):line(x-.55,y,x+.55,y,'#f2c21b',.12));
+  loaders.forEach(l=>h+='<rect x="'+(l.x-.16)+'" y="'+(l.y-.22)+'" width=".32" height=".44" fill="#02080d" stroke="'+COL[l.t]+'" stroke-width=".07"/>');
+  items.forEach(i=>h+=dot(i.x,i.y,i.c?.09:.11,i.c?COL[i.c[1]]:'#02080d'));
+  goals.forEach(q=>h+=dot(q.x,q.y,.17,q.own==='n'?'#02080d':COL[q.own])+(q.own==='n'?dot(q.x,q.y,.07,'#f2c21b','none'):''));
+  const d=myStart.a*180/Math.PI;
+  h+='<g transform="translate('+myStart.x+' '+myStart.y+') rotate('+d+')"><rect x="-.375" y="-.375" width=".75" height=".75" fill="#ff7a1866" stroke="#ff7a18" stroke-width=".07"/><path d="M.38 -.18L.66 0L.38 .18Z" fill="#fff"/></g>';
+  const hx=myStart.x+Math.cos(myStart.a)*.85,hy=myStart.y+Math.sin(myStart.a)*.85;
+  h+=line(myStart.x,myStart.y,hx,hy,'#fff',.04)+dot(hx,hy,.19,'#ff7a18','#fff');
+  map.innerHTML=h+'</svg>';
+  label_.textContent='Heading '+deg()+' deg';
+  std.setAttribute('aria-pressed',isStd());mine_.setAttribute('aria-pressed',!isStd());
+}
+let dragging='';
+const point=e=>{const box=map.firstChild.getBoundingClientRect();return[(e.clientX-box.left)/box.width*6.24-.12,(e.clientY-box.top)/box.height*6.24-.12]};
+function drag(e){
+  const [x,y]=point(e);
+  myStart=onWall(dragging==='turn'?{...myStart,a:Math.round(Math.atan2(y-myStart.y,x-myStart.x)/(Math.PI/36))*Math.PI/36}:{...myStart,x:+x.toFixed(2)});drawMap();
+}
+map.onpointerdown=e=>{map.setPointerCapture(e.pointerId);const [x,y]=point(e);
+  dragging=Math.hypot(x-myStart.x-Math.cos(myStart.a)*.85,y-myStart.y-Math.sin(myStart.a)*.85)<.4?'turn':'move';drag(e)};
+map.onpointermove=e=>{if(dragging)drag(e)};
+map.onpointerup=map.onpointercancel=()=>{if(dragging){dragging='';setStart(myStart)}};
+// rules menu
+const sheet=el('div','sheet'),card_=el('div'),rows=el('div');sheet.hidden=true;
+const RULES=[['auto','Autonomous period',[['On',true],['Off',false]]],['block','Auton line',[['Block',true],['Cross',false]]],['infinite','Infinite time',[['On',true],['Off',false]]],['field','Preload',[['In robot',false],['On field',true]]]];
+function drawRules(){
+  rows.innerHTML='';
+  RULES.forEach(([key,name,opts])=>{const row=el('div','','<span>'+name+'</span>');row.className='rule';
+    opts.forEach(([t,v])=>{const b=btn(t,()=>{myRules[key]=v;keepRules();$('mode').onchange();drawRules();drawMap()});b.setAttribute('aria-pressed',myRules[key]===v);row.append(b)});rows.append(row)});
+  rulesBtn.textContent='Match rules: '+(RULES.every(([k])=>myRules[k]===STD_RULES[k])?'Standard':'Custom')+'  ›';
+}
+const acts_=el('div');acts_.className='rule';
+acts_.append(btn('Reset rules',()=>{myRules={...STD_RULES};keepRules();$('mode').onchange();drawRules();drawMap()}),btn('Done',()=>sheet.hidden=true));
+card_.append(el('h3','','Match rules'),rows,acts_);sheet.append(card_);
+const rankedNote=el('p','','Ranked always uses the standard rules and start.');
+const setup=()=>{const locked=has(choice,'Play ranked');rulesBtn.hidden=mapBox.hidden=locked;rankedNote.hidden=!locked;sheet.hidden=true;if(!locked){$('mode').onchange();drawRules();drawMap()}};
+pre.append(el('h2','','PRE-MATCH'),robotBox,loadBox,rulesBtn,mapBox,rankedNote,foot,sheet);
+// these buttons open the pre-game screen first
+const before=b=>['duel','match','alone','solo','online1','online','room'].includes(b.dataset.go)||has(b,'Play ranked')||has(b,'2v2:')||(has(b,'Autonomous skills')&&autoSkills.ready());
+home.addEventListener('click',e=>{
+  const b=e.target.closest('button');
+  if(replaying||!b||pre.contains(b)||!before(b))return;
+  e.stopPropagation();e.preventDefault();choice=b;wrap.hidden=true;pre.hidden=false;
+  start_.textContent=b.dataset.go==='room'||b.dataset.go?.startsWith('online')||has(b,'2v2:')&&!has(b,'2v2 against')?'Join / host':'Start';
+  robotInfo();setup();home.scrollTop=0;
+},true);
+new MutationObserver(()=>{if(!home.hidden)close()}).observe(home,{attributes:true,attributeFilter:['hidden']});
+// settings only show when you ask for them, and close when you leave
+$('toMenu').addEventListener('click',()=>$('settings').open=false);
+// a host still needs a way to start once friends are in
+const host=btn('Start match',()=>start());host.id='startHost';host.hidden=true;$('net').after(host);
+setInterval(()=>host.hidden=!(net==='host'&&!running&&!started&&home.hidden),200);
+})();
+</script>
+<script>
+// teddy bear mascot, team 4863: waves in the menu, fist pumps on a win, cries on a loss
+(()=>{
+const cv=document.createElement('canvas');cv.id='bear';cv.setAttribute('aria-hidden','true');
+cv.style.cssText='position:fixed;z-index:60;pointer-events:none;display:none';document.body.appendChild(cv);
+let ren;try{ren=new THREE.WebGLRenderer({canvas:cv,alpha:true,antialias:true})}catch(e){return}
+ren.setPixelRatio(Math.min(devicePixelRatio||1,2));
+const sc=new THREE.Scene(),cam=new THREE.PerspectiveCamera(28,.8,.1,50);cam.position.set(0,2.1,9.6);cam.lookAt(0,1.95,0);
+sc.add(new THREE.HemisphereLight(0xffffff,0x554433,.95));
+const sun=new THREE.DirectionalLight(0xffffff,.55);sun.position.set(2,4,5);sc.add(sun);
+const n=document.createElement('canvas');n.width=n.height=128;const x=n.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,128,128);
+for(let i=0;i<2600;i++){const v=170+Math.random()*85|0;x.strokeStyle=`rgb(${v},${v},${v})`;const a=Math.random()*128,c=Math.random()*128;x.beginPath();x.moveTo(a,c);x.lineTo(a+Math.random()*5-2.5,c+3+Math.random()*3);x.stroke()}
+const fuzz=new THREE.CanvasTexture(n);fuzz.wrapS=fuzz.wrapT=THREE.RepeatWrapping;fuzz.repeat.set(2,2);
+const mat=(c,o)=>new THREE.MeshLambertMaterial(Object.assign({color:c},o));
+const fur=mat(0xb87748,{map:fuzz}),dark=mat(0x6b3a1f,{map:fuzz}),cream=mat(0xf2d9b8),nose=mat(0x4a2411),black=mat(0x111111),white=mat(0xffffff),blue=mat(0x1238a8);
+const ball=(p,m,r,px,py,pz,sx=1,sy=1,sz=1)=>{const o=new THREE.Mesh(new THREE.SphereGeometry(r,28,20),m);o.position.set(px,py,pz);o.scale.set(sx,sy,sz);p.add(o);return o};
+const grp=(p,px,py,pz)=>{const g=new THREE.Group();g.position.set(px,py,pz);p.add(g);return g};
+const bear=grp(sc,0,0,0),legs=[-1,1].map(s=>{const g=grp(bear,s*.36,1.15,0);ball(g,fur,.34,0,-.45,0,1,1.7,1);ball(g,fur,.38,s*.05,-.9,.14,1,.8,1.2);return g});
+const body=grp(bear,0,1.15,0);
+ball(body,fur,.66,0,.12,0,1,.9,.85);
+const shirt=new THREE.Mesh(new THREE.CylinderGeometry(.55,.68,1,36,1,true),blue);shirt.position.y=.55;shirt.scale.z=.85;body.add(shirt);
+ball(body,blue,.55,0,1.05,0,1,.35,.85);
+const logo=new THREE.TextureLoader().load('data:image/png;base64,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');
+const badge=new THREE.Mesh(new THREE.CylinderGeometry(.566,.69,.94,24,1,true,-1.02,2.04),new THREE.MeshBasicMaterial({map:logo,transparent:true}));
+badge.position.y=.53;badge.scale.z=.86;body.add(badge);
+const arms=[-1,1].map(s=>{const g=grp(body,s*.56,.95,0);ball(g,blue,.27,s*.06,-.1,0,1,1.25,1);ball(g,fur,.23,s*.1,-.52,.02,1,1.6,1);return g});
+const head=grp(body,0,1.2,0);
+ball(head,fur,.74,0,.6,0,1.08,.95,.95);
+for(const s of[-1,1]){ball(head,fur,.3,s*.62,1.18,0,1,1,.6);ball(head,dark,.17,s*.62,1.18,.15,1,1,.4);ball(head,black,.085,s*.31,.68,.66);ball(head,white,.025,s*.29,.71,.74)}
+ball(head,cream,.34,0,.37,.55,1.15,.85,.75);ball(head,nose,.11,0,.47,.81,1.3,.85,.7);
+for(const s of[-1,1]){const m=new THREE.Mesh(new THREE.TorusGeometry(.085,.017,8,16,Math.PI),nose);m.position.set(s*.085,.3,.8);m.rotation.z=Math.PI;head.add(m)}
+const drop=mat(0x6fd8ff,{emissive:0x2288aa});
+const tears=[-1,1].map(s=>ball(head,drop,.06,s*.34,.55,.76,.8,1.4,.8));
+const down=new THREE.Vector3(0,-1,0),wipe=new THREE.Vector3(-.28,.68,.62).normalize(),q=new THREE.Quaternion(),cock=new THREE.Vector3(.75,-.35,.55).normalize(),punch=new THREE.Vector3(.74,.64,.22).normalize(),aim=new THREE.Vector3();
+function place(){
+  if(!home.hidden){
+    if([...document.querySelectorAll('#splash,.mini,#discordBox')].some(e=>e.getClientRects().length))return null;
+    let low=0;home.querySelectorAll('button').forEach(b=>{const r=b.getBoundingClientRect();if(r.width)low=Math.max(low,r.bottom)});
+    const h=Math.min(230,innerHeight-low-8);
+    if(h>=100)return{mode:'wave',h,left:(innerWidth-h*.8)/2};
+    return innerWidth>innerHeight?{mode:'wave',h:110,left:innerWidth-96}:null;
+  }
+  if(!free&&time<=0){
+    const s=scores(),me=bots[mine].t,them=me==='r'?'b':'r',solo=/solo|alone/.test($('mode').value);
+    const mode=solo||s[me]>s[them]?'dance':s[me]<s[them]?'sad':'shrug';
+    // middle of the screen, kept under the result box when there is room
+    let h=Math.min(360,innerHeight*.8,innerWidth*1.2),top=Math.max((innerHeight-h)/2,end.getBoundingClientRect().bottom+4);
+    h=Math.max(Math.min(h,innerHeight-top-4),Math.min(240,innerHeight*.7));top=Math.min(top,innerHeight-h-4);
+    let left=(innerWidth-h*.8)/2;
+    const box=end.getBoundingClientRect(),side=innerWidth-box.right;
+    if(innerHeight-box.bottom<200&&side>110){h=Math.min(innerHeight*.7,side/.8);left=box.right+(side-h*.8)/2;top=(innerHeight-h)/2} // sideways phone: beside the result box
+    return{mode,h,big:true,left,bottom:innerHeight-top-h};
+  }
+  return null;
+}
+let at=null,size=0,was='',since=0;
+function update(){at=place();cv.style.display=at?'block':'none';if(!at){was='';return}
+  if(was!==at.mode){was=at.mode;since=performance.now()}
+  if(size!==at.h){size=at.h;ren.setSize(at.h*.8,at.h)}
+  cv.style.left=at.left+'px';cv.style.bottom=(at.bottom??4)+'px';
+  cam.position.set(0,at.big?2.4:2.1,at.big?11.2:9.6);cam.lookAt(0,at.big?2.25:1.95,0)}
+setInterval(update,200);
+function pose(t){
+  const d=at.mode==='dance',sad=at.mode==='sad';
+  // win: crouch, then leap and punch the air
+  const p=(t*1.25)%1,crouch=d&&p<.25?Math.sin(p/.25*Math.PI):0,air=d&&p>=.25?Math.sin((p-.25)/.75*Math.PI):0;
+  bear.position.y=air*.95-crouch*.2;
+  bear.rotation.y=d?-.25+Math.sin(t*1.6)*.2:sad?Math.sin(t*.7)*.12:Math.sin(t*.8)*.15;
+  body.rotation.z=d?-air*.1:sad?Math.sin(t*1.1)*.05:0;
+  body.rotation.x=sad?.14:crouch*.18;
+  const sob=sad?Math.max(0,Math.sin(t*9))*(Math.sin(t*1.8)>0?1:0):0;
+  body.position.y=1.15-(sad?.07:0)+sob*.05;
+  body.scale.y=1+Math.sin(t*2)*.012-crouch*.08;
+  head.rotation.z=sad?.08:Math.sin(t*(d?6:1.6))*(d?.05:.1);
+  head.rotation.x=sad?.38+sob*.05:d?-air*.22:0;
+  head.rotation.y=sad&&t%6>3.5?Math.sin(t*7)*.22:0;
+  arms.forEach(a=>{a.rotation.set(0,0,0);a.scale.setScalar(1);a.position.y=.95});head.position.y=1.2;
+  if(d){aim.copy(cock).lerp(punch,Math.min(1,air*1.6)).normalize();arms[1].quaternion.setFromUnitVectors(down,aim);arms[1].scale.setScalar(1+Math.min(1,air*1.6)*.55);
+    arms[0].rotation.z=-.7+air*.25;arms[0].rotation.x=-.5+air*.7}
+  else if(sad){arms[0].rotation.z=-.05;
+    const k=Math.min(1,Math.max(0,Math.sin(t*1.8)*2.5));q.setFromUnitVectors(down,wipe);
+    arms[1].rotation.z=.05;arms[1].quaternion.slerp(q,k);
+    if(k>.9)arms[1].rotation.z+=Math.sin(t*14)*.07;arms[1].scale.setScalar(1+k*.12)}
+  else if(at.mode==='shrug'){
+    const k=Math.min(1,Math.max(0,Math.sin(t*2.6)*1.6+.5)); // up, hold, drop
+    arms.forEach((a,i)=>{const x=i?1:-1;aim.set(x*(.35+k*.55),-.94+k*.8,k*.5).normalize();a.quaternion.setFromUnitVectors(down,aim);a.position.y=.95+k*.14;a.scale.setScalar(1+k*.2)});
+    head.rotation.z=k*.24;head.position.y=1.2-k*.07}
+  else{arms[0].rotation.z=-.35;arms[1].rotation.z=2.35+Math.sin(t*7)*.35}
+  legs.forEach((l,i)=>{l.rotation.x=air*(i?.5:-.35);l.rotation.z=(i?1:-1)*air*.18});
+  tears.forEach((o,i)=>{const f=(t*.8+i*.5)%1;o.visible=sad;o.position.y=.6-f*f*.75;o.position.z=.76+f*.12});
+  ren.render(sc,cam);
+}
+(function tick(ms){requestAnimationFrame(tick);if(at)pose((ms-since)/1000)})(0);
+window.bearPose=t=>{update();if(at)pose(t)};
+window.bearState=()=>at;
+})();
+</script>
+<script>
+// Discord button: paste the server invite between the quotes, e.g. 'https://discord.gg/abc123'
+(()=>{
+const DISCORD='https://discord.gg/862Q7fgEbh';
+const btn=document.createElement('button');btn.id='discord';btn.textContent='Join our Discord';
+const box=document.createElement('div');box.id='discordBox';box.hidden=true;
+const css=document.createElement('style');
+css.textContent=`#home #main>button#discord{grid-column:1/-1;background:#5865f2;border-color:#aab4ff;color:#fff;padding:14px 6px}
+#discordBox{position:fixed;inset:0;z-index:80;background:#000b;display:grid;place-items:center;padding:20px}#discordBox[hidden]{display:none}
+#discordBox>div{background:#1f2227;border:2px solid #5865f2;border-radius:8px;padding:20px;max-width:320px;text-align:center;color:#fff;display:grid;gap:12px}
+#discordBox a{color:#aab4ff;word-break:break-all;user-select:all}`;
+document.head.appendChild(css);
+const card=document.createElement('div'),msg=document.createElement('p'),close=document.createElement('button');close.textContent='Close';
+card.append(msg);
+if(DISCORD){
+  const a=document.createElement('a');a.href=DISCORD;a.target='_blank';a.rel='noopener';a.textContent=DISCORD;
+  const copy=document.createElement('button');copy.textContent='Copy link';
+  copy.onclick=()=>navigator.clipboard.writeText(DISCORD).then(()=>copy.textContent='Copied!',()=>copy.textContent='Press and hold the link to copy');
+  msg.textContent='Tap the link to join, or copy it into Discord.';card.append(a,copy);
+}else msg.textContent='Our Discord link is coming soon!';
+card.append(close);box.append(card);document.body.append(box);
+close.onclick=()=>box.hidden=true;btn.onclick=()=>box.hidden=false;
+home.querySelector('#main').append(btn);
 })();
 </script>
 </body></html>
