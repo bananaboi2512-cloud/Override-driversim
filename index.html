@@ -1478,6 +1478,7 @@ for(const role in ROLES){const l=document.createElement('p');l.innerHTML='<label
 $('a_use').onchange=e=>{use[edit]=e.target.checked;write('override-auto-use'+KINDS[edit],use[edit]?'1':'0')};
 const check=()=>{try{program(edit)();return true}catch(e){$('a_msg').textContent=e.message;return false}};
 $('a_close').onclick=()=>panel.hidden=true;
+window.openCode=()=>{show();panel.hidden=false};
 $('a_test').onclick=()=>{
   if(net||!check())return;
   panel.hidden=true;home.hidden=true;tut.hidden=true;free=false;
@@ -1734,6 +1735,7 @@ function drawMap(){
   label_.textContent='Heading '+deg()+' deg';
   std.setAttribute('aria-pressed',isStd());mine_.setAttribute('aria-pressed',!isStd());
 }
+window.borrowMap=to=>{to.append(mapBox);mapBox.hidden=false;drawMap();return()=>pre.insertBefore(mapBox,rankedNote)};
 let dragging='';
 const point=e=>{const box=map.firstChild.getBoundingClientRect();return[(e.clientX-box.left)/box.width*6.24-.12,(e.clientY-box.top)/box.height*6.24-.12]};
 function drag(e){
@@ -1896,6 +1898,45 @@ if(DISCORD){
 card.append(close);box.append(card);document.body.append(box);
 close.onclick=()=>box.hidden=true;btn.onclick=()=>box.hidden=false;
 home.querySelector('#main').append(btn);
+})();
+</script>
+<script>
+// autonomous test: pick the start spot, run again, or jump back to the code
+(()=>{
+const css=document.createElement('style');
+css.textContent=`
+#testBar{position:fixed;left:8px;right:8px;bottom:calc(env(safe-area-inset-bottom,0px) + 8px);z-index:22;display:flex;gap:8px;justify-content:center}
+#testBar[hidden],#spotBox[hidden]{display:none}
+#testBar button{flex:1;max-width:180px;min-height:48px;background:#1f2227;color:#fff;border:2px solid #6ff7ff;border-radius:6px;font-weight:700}
+#spotBox{position:fixed;inset:0;z-index:70;background:#1f2227;color:#fff;overflow:auto;padding:calc(env(safe-area-inset-top,0px) + 12px) 16px 24px}
+#spotBox>div{max-width:420px;margin:auto;display:grid;gap:10px;text-align:center}
+#spotBox #map{touch-action:none}#spotBox #map svg{width:100%;max-height:55vh;display:block;background:#24282e}
+#spotBox button{min-height:44px;background:#1b1d22;color:#fff;border:2px solid #3b3e46;border-radius:6px;padding:8px 14px}
+#spotBox button[aria-pressed=true]{border-color:#ff7a18}
+#spotBox #setups,#spotBox #turn,#spotBox .turn{display:flex;gap:8px;justify-content:center;align-items:center}`;
+document.head.appendChild(css);
+const make=(tag,id)=>{const e=document.createElement(tag);if(id)e.id=id;return e};
+const button=(t,fn)=>{const b=make('button');b.textContent=t;b.onclick=fn;return b};
+const bar=make('div','testBar'),box=make('div','spotBox'),card=make('div'),slot=make('div');bar.hidden=box.hidden=true;
+let testing_=false,giveBack=null;
+function edit(){
+  if(!$('a_test'))return;
+  running=false;box.hidden=false;giveBack=borrowMap(slot);
+}
+function done(){if(giveBack)giveBack();giveBack=null;box.hidden=true}
+function run(){done();$('a_test').click()}
+const code=()=>{done();running=false;openCode()};
+const row=make('div');row.className='turn';row.append(button('Done',()=>{done();if(testing_&&home.hidden&&!$('a_code').getClientRects().length)run()}),button('Run test',run),button('Back to code',code));
+card.append(slot,row);box.append(card);
+bar.append(button('◀ Code',code),button('Start position',edit),button('↻ Run again',run));
+document.body.append(bar,box);
+const spot=button('Start position',edit);spot.id='a_spot';$('a_test').after(' ',spot);
+$('a_test').addEventListener('click',()=>{if(!net&&home.hidden)testing_=true});
+setInterval(()=>{
+  if(!home.hidden){testing_=false;if(!box.hidden&&!$('a_code').getClientRects().length)done()}
+  bar.hidden=!(home.hidden&&!net&&(testing_||window.codedRun));
+},150);
+window.testState=()=>testing_;
 })();
 </script>
 </body></html>
